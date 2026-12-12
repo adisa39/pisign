@@ -1,0 +1,74 @@
+import type { Metadata } from 'next';
+import { LegalPage } from '@/components/LegalPage';
+
+export const metadata: Metadata = { title: 'Privacy Policy — PiSign' };
+
+// Keep this page in step with what the code actually stores: see
+// src/models/* and docs/architecture-decisions.md.
+export default function PrivacyPage() {
+  return (
+    <LegalPage title="Privacy Policy" updated="December 4, 2026">
+      <p>
+        PiSign lets you fill in and sign documents inside the Pi Browser. It is built so that your documents are
+        never stored by us. This page explains exactly what is and isn’t kept.
+      </p>
+
+      <h2 className="pt-4 text-lg font-semibold text-ink">Your documents and signatures</h2>
+      <ul className="list-disc space-y-2 pl-5">
+        <li>
+          Files you upload, the fields you fill in, your drawn signature, and the finished PDF are processed in memory
+          to produce your download and are not saved to our database or file storage.
+        </li>
+        <li>
+          Word (.docx) files are converted to PDF with LibreOffice, which needs the file written to a temporary folder
+          on our server for a few seconds. That folder is deleted as soon as the conversion finishes.
+        </li>
+        <li>
+          Because nothing is kept, we cannot send your document again later. Save your download somewhere safe.
+        </li>
+      </ul>
+
+      <h2 className="pt-4 text-lg font-semibold text-ink">What we do keep</h2>
+      <ul className="list-disc space-y-2 pl-5">
+        <li>
+          <strong>Your Pi identity:</strong> your Pi user ID and username, as confirmed by Pi Network when you sign in.
+        </li>
+        <li>
+          <strong>Usage:</strong> how many free and paid documents you have completed, so the free allowance works.
+        </li>
+        <li>
+          <strong>Payments:</strong> the Pi payment ID, blockchain transaction ID, amount, and status of each payment,
+          so a payment unlocks exactly one document and is never charged twice.
+        </li>
+        <li>
+          <strong>Activity record:</strong> a log of actions (for example “signed in”, “document completed”) with
+          times, file type, page and field counts, and a SHA-256 fingerprint of the original and finished PDF. A
+          fingerprint can confirm whether a given file is the one that was signed, but the document cannot be rebuilt
+          from it.
+        </li>
+        <li>
+          <strong>Sign-in session:</strong> a signed session token kept in your browser tab (not a cookie) that keeps
+          you signed in for up to 24 hours or until you close the tab. We don’t use advertising or tracking cookies.
+        </li>
+      </ul>
+
+      <h2 className="pt-4 text-lg font-semibold text-ink">Pi Network</h2>
+      <p>
+        Sign-in and payments go through Pi Network. We never see your wallet passphrase. Pi Network’s own privacy
+        policy covers the data it handles.
+      </p>
+
+      <h2 className="pt-4 text-lg font-semibold text-ink">Sharing</h2>
+      <p>
+        We don’t sell your data or share it with advertisers. It is processed only by the services needed to run
+        PiSign (our hosting provider, our database provider, and Pi Network).
+      </p>
+
+      <h2 className="pt-4 text-lg font-semibold text-ink">Your choices</h2>
+      <p>
+        You can ask us to delete your account record, usage, and activity record using the contact below. Payment
+        records may need to be kept where the law requires it.
+      </p>
+    </LegalPage>
+  );
+}

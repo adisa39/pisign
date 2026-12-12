@@ -1,0 +1,45 @@
+# Render Blueprint for the PiSign Testnet deploy.
+# Render → New → Blueprint → pick this repo. Render prompts for every
+# `sync: false` value; secrets are entered there, never committed here.
+# See docs/deployment.md.
+services:
+  - type: web
+    name: pisign-testnet
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    # Free instances sleep; a cold start can time out a Pi payment
+    # callback. Starter stays awake. Change to `free` only for a quick look.
+    plan: starter
+    # Pick the region closest to your Atlas cluster.
+    region: frankfurt
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ENV
+        value: sandbox # Testnet app; "production" is for the Mainnet app later
+      # APP_BASE_URL falls back to Render's RENDER_EXTERNAL_URL. Set it
+      # only if you add a custom domain.
+      - key: MONGODB_URI
+        sync: false
+      - key: SESSION_JWT_SECRET
+        generateValue: true # random secret, distinct from your local one
+      - key: PI_NETWORK_API_KEY
+        sync: false
+      - key: PI_VALIDATION_KEY
+        sync: false # from Developer Portal → Verify domain; add after first deploy
+      # Opened inside the Pi Browser, not sandbox.minepi.com. Also used as a
+      # Docker build arg, so changing it needs a rebuild (Manual Deploy).
+      - key: NEXT_PUBLIC_PI_SANDBOX
+        value: "false"
+      - key: PI_SANDBOX
+        value: "false"
+      - key: NEXT_PUBLIC_SUPPORT_EMAIL
+        sync: false
+      - key: FREE_COMPLETIONS_LIMIT
+        value: "2"
+      - key: COMPLETION_PRICE_PI
+        value: "1"
+      - key: LOG_LEVEL
+        value: info
