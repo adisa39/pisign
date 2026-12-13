@@ -5,7 +5,8 @@
   "environment": "staging",
   "development_url": "http://localhost:3000",
   "sandbox_url": "https://sandbox.minepi.com/mobile-app-ui/app/esigning-srmt",
-  "frontend_url": null,
+  "frontend_url": "https://pisign-testnet.onrender.com",
   "registered_via": "developer-portal",
-  "notes": "Registered manually in the Pi Developer Portal because the Pi MCP server (developers.minepi.com/mcp) was unreachable. Fill in app_id from the Portal. frontend_url is set after the public HTTPS deploy."
+  "notes": "Registered manually in the Pi Developer Portal because the Pi MCP server was unreachable. app_id not shown in the Portal; the app is identified by its slug.",
+  "hosting": "render (free plan, blueprint render.yaml)"
 }
