@@ -7,9 +7,10 @@ services:
     name: pisign-testnet
     runtime: docker
     dockerfilePath: ./Dockerfile
-    # Free instances sleep; a cold start can time out a Pi payment
-    # callback. Starter stays awake. Change to `free` only for a quick look.
-    plan: starter
+    # Free: sleeps after ~15 min idle (first request then takes ~1 min)
+    # and has 512 MB RAM. Open the app once to wake it before demoing or
+    # paying. Switch to `starter` if payments time out or DOCX runs out of memory.
+    plan: free
     # Pick the region closest to your Atlas cluster.
     region: frankfurt
     healthCheckPath: /api/health
