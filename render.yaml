@@ -4,7 +4,7 @@
 # See docs/deployment.md.
 services:
   - type: web
-    name: pisign-testnet
+    name: inkwell-testnet
     runtime: docker
     dockerfilePath: ./Dockerfile
     # Free: sleeps after ~15 min idle (first request then takes ~1 min)
