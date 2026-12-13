@@ -1,10 +1,12 @@
-# Render Blueprint for the Inkwell Testnet deploy.
+# Render Blueprint for the Inkwell Mainnet deploy (branch: mainnet).
+# The Testnet deploy lives on branch main as service inkwell-testnet.
 # Render → New → Blueprint → pick this repo. Render prompts for every
 # `sync: false` value; secrets are entered there, never committed here.
 # See docs/deployment.md.
 services:
   - type: web
-    name: inkwell-testnet
+    name: inkwell
+    branch: mainnet
     runtime: docker
     dockerfilePath: ./Dockerfile
     # Free: sleeps after ~15 min idle (first request then takes ~1 min)
@@ -19,13 +21,17 @@ services:
       - key: NODE_ENV
         value: production
       - key: APP_ENV
-        value: sandbox # Testnet app; "production" is for the Mainnet app later
+        value: production # Mainnet app
       # APP_BASE_URL falls back to Render's RENDER_EXTERNAL_URL. Set it
       # only if you add a custom domain.
+      # Use a separate database from Testnet: same cluster is fine, but give
+      # it its own database name in the URI path (e.g. .../inkwell-mainnet?...).
       - key: MONGODB_URI
         sync: false
       - key: SESSION_JWT_SECRET
         generateValue: true # random secret, distinct from your local one
+      # Keys of the Mainnet app (a separate app in the Developer Portal),
+      # never the Testnet app's.
       - key: PI_NETWORK_API_KEY
         sync: false
       - key: PI_VALIDATION_KEY
