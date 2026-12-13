@@ -1,6 +1,6 @@
 # Architecture Decisions
 
-## PiSign is fully ephemeral — no document content is ever persisted
+## Inkwell is fully ephemeral — no document content is ever persisted
 
 **Decision:** Neither the uploaded source file nor the final signed PDF is
 ever written to disk, object storage, or a database. The user downloads the

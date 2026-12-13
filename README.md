@@ -1,11 +1,11 @@
-# PiSign
+# Inkwell
 
 Mobile-first Pi Browser app: Pioneers upload a document, fill it in, sign it
 by hand, and download the completed PDF. Pi Network handles authentication
 and payment; the handwritten canvas signature is the document signature
 (not automatically a legally qualified e-signature).
 
-**PiSign is fully ephemeral by design** — no uploaded or completed document
+**Inkwell is fully ephemeral by design** — no uploaded or completed document
 is ever stored server-side. See `docs/architecture-decisions.md` for why,
 and what that trades off against the original spec's "document history"
 feature.

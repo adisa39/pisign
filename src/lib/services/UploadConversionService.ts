@@ -14,7 +14,7 @@ export interface ConversionResult {
 
 /**
  * Converts any accepted upload into a normalized PDF, entirely in
- * memory. Nothing here touches disk or a database — PiSign never
+ * memory. Nothing here touches disk or a database — Inkwell never
  * persists document content (see /docs/architecture-decisions.md).
  * The caller is responsible for discarding `pdfBytes` once the
  * response has been sent.

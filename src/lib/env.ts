@@ -5,7 +5,7 @@ import { z } from 'zod';
  * `process.env.X` directly elsewhere — that would let an unvalidated
  * or missing var reach a service silently. Validated once, on first read.
  *
- * No STORAGE_* vars: PiSign is fully ephemeral by product decision —
+ * No STORAGE_* vars: Inkwell is fully ephemeral by product decision —
  * document content is never persisted, so there is no storage
  * provider to configure. See /docs/architecture-decisions.md.
  */
@@ -31,7 +31,7 @@ const envSchema = z.object({
   NEXT_PUBLIC_PI_SDK_VERSION: z.string().default('2.0'),
 
   FREE_COMPLETIONS_LIMIT: z.coerce.number().int().nonnegative().default(2),
-  COMPLETION_PRICE_PI: z.coerce.number().positive().default(1),
+  COMPLETION_PRICE_PI: z.coerce.number().positive().default(5),
   COMPLETION_PRICE_CURRENCY: z.string().default('PI'),
 
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(26214400),

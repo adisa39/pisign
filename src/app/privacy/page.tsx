@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { LegalPage } from '@/components/LegalPage';
 
-export const metadata: Metadata = { title: 'Privacy Policy — PiSign' };
+export const metadata: Metadata = { title: 'Privacy Policy — Inkwell' };
 
 // Keep this page in step with what the code actually stores: see
 // src/models/* and docs/architecture-decisions.md.
@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage title="Privacy Policy" updated="December 4, 2026">
       <p>
-        PiSign lets you fill in and sign documents inside the Pi Browser. It is built so that your documents are
+        Inkwell lets you fill in and sign documents inside the Pi Browser. It is built so that your documents are
         never stored by us. This page explains exactly what is and isn’t kept.
       </p>
 
@@ -61,7 +61,7 @@ export default function PrivacyPage() {
       <h2 className="pt-4 text-lg font-semibold text-ink">Sharing</h2>
       <p>
         We don’t sell your data or share it with advertisers. It is processed only by the services needed to run
-        PiSign (our hosting provider, our database provider, and Pi Network).
+        Inkwell (our hosting provider, our database provider, and Pi Network).
       </p>
 
       <h2 className="pt-4 text-lg font-semibold text-ink">Your choices</h2>

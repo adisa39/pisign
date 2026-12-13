@@ -1,30 +1,59 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { usePdfDocument } from '@/lib/editor/usePdfDocument';
 import { EditorPage } from '@/components/editor/EditorPage';
 import { SignaturePad } from '@/components/editor/SignaturePad';
 import { FieldPropertiesPanel } from '@/components/editor/FieldPropertiesPanel';
-import { DEFAULT_FIELD_SIZE, type EditorField } from '@/lib/editor/types';
+import { DEFAULT_FIELD_SIZE, FIELD_TYPE_LABEL, isEmptyValue, type EditorField } from '@/lib/editor/types';
 import type { FieldType } from '@/types/enums';
 import { runPiPayment } from '@/lib/pi/runPiPayment';
 import { apiFetch } from '@/lib/api/apiFetch';
+import { useAuth } from '@/lib/pi/AuthProvider';
+import { formatCurrency, useEntitlement, type Entitlement } from '@/lib/useEntitlement';
+import { AppHeader, BottomSheet, ErrorNote } from '@/components/ui/Shell';
+import {
+  IconAlert,
+  IconCalendar,
+  IconCheck,
+  IconCheckSquare,
+  IconChevronLeft,
+  IconChevronRight,
+  IconDownload,
+  IconEdit,
+  IconExternal,
+  IconHome,
+  IconPen,
+  IconText,
+  IconUpload,
+  Spinner,
+} from '@/components/ui/Icons';
 
-type Step = 'upload' | 'editor' | 'review';
+type Step = 'upload' | 'editor' | 'review' | 'done';
 
-interface Entitlement {
-  requiresPayment: boolean;
-  freeCompletionsRemaining: number;
-  unusedPaymentId: string | null;
-  priceAmount: number;
-  priceCurrency: string;
+interface RevisionGrant {
+  token: string;
+  remaining: number;
+  expiresAt: number; // unix seconds
 }
 
+const TOOLS: { type: FieldType; label: string; icon: (p: { className?: string }) => JSX.Element }[] = [
+  { type: 'text', label: 'Text', icon: IconText },
+  { type: 'date', label: 'Date', icon: IconCalendar },
+  { type: 'checkbox', label: 'Tick', icon: IconCheckSquare },
+  { type: 'signature', label: 'Sign', icon: IconPen },
+];
+
 export default function NewDocumentPage() {
+  const { status: authStatus, login, error: authError } = useAuth();
+  const router = useRouter();
+
   const [step, setStep] = useState<Step>('upload');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [fileName, setFileName] = useState<string>('document');
 
   const [pdfBytes, setPdfBytes] = useState<ArrayBuffer | null>(null);
   const [sourcePdfBytes, setSourcePdfBytes] = useState<ArrayBuffer | null>(null); // kept separate from pdfDoc's transferred copy
@@ -33,9 +62,9 @@ export default function NewDocumentPage() {
   const [fields, setFields] = useState<EditorField[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
+  const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
   const [signaturePadTargetId, setSignaturePadTargetId] = useState<string | null>(null);
-  const [showAddField, setShowAddField] = useState(false);
-  const [showMore, setShowMore] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
 
   const completionIdRef = useRef<string>('');
   if (!completionIdRef.current) completionIdRef.current = crypto.randomUUID();
@@ -46,16 +75,24 @@ export default function NewDocumentPage() {
   // The finished PDF stays in this tab's memory (never on our server),
   // so "Download again" works without regenerating or paying again.
   const [resultUrl, setResultUrl] = useState<string | null>(null);
+  const [revision, setRevision] = useState<RevisionGrant | null>(null);
+  const [isRevising, setIsRevising] = useState(false);
 
-  const [entitlement, setEntitlement] = useState<Entitlement | null>(null);
+  const { entitlement, error: entitlementError, refresh: refreshEntitlement } = useEntitlement(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const [finishing, setFinishing] = useState(false);
-  const [finishStage, setFinishStage] = useState<'idle' | 'paying' | 'generating' | 'done'>('idle');
+  const [finishStage, setFinishStage] = useState<'idle' | 'paying' | 'generating'>('idle');
+  const finishing = finishStage !== 'idle';
 
-  const selectedField = fields.find((f) => f.id === selectedFieldId) ?? null;
+  const editingField = fields.find((f) => f.id === editingFieldId) ?? null;
   const fieldsOnCurrentPage = useMemo(() => fields.filter((f) => f.page === currentPage - 1), [fields, currentPage]);
   const missingRequired = useMemo(() => fields.filter((f) => f.required && isEmptyValue(f.value)), [fields]);
+  const revisionActive = revision !== null && revision.expiresAt * 1000 > Date.now();
 
+  useEffect(() => () => {
+    if (resultUrl) URL.revokeObjectURL(resultUrl);
+  }, [resultUrl]);
+
+  // ── Upload ───────────────────────────────────────────────────────
   async function handleFileChosen(file: File) {
     setUploadError(null);
     setUploading(true);
@@ -65,11 +102,16 @@ export default function NewDocumentPage() {
       const res = await apiFetch('/api/uploads/convert', { method: 'POST', body: formData });
       if (!res.ok) {
         const json = (await res.json().catch(() => null)) as { error?: { message: string } } | null;
-        throw new Error(json?.error?.message ?? 'Upload failed');
+        throw new Error(
+          res.status === 401 ? 'Your sign-in expired. Please sign in with Pi again.' : (json?.error?.message ?? 'Upload failed'),
+        );
       }
       const buf = await res.arrayBuffer();
+      setFileName(file.name.replace(/\.[^.]+$/, '') || 'document');
       setSourcePdfBytes(buf.slice(0));
       setPdfBytes(buf);
+      setFields([]);
+      setCurrentPage(1);
       setStep('editor');
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Upload failed');
@@ -78,27 +120,31 @@ export default function NewDocumentPage() {
     }
   }
 
+  // ── Fields ───────────────────────────────────────────────────────
   const addField = useCallback(
     (type: FieldType) => {
       const size = DEFAULT_FIELD_SIZE[type];
+      const sameType = fields.filter((f) => f.type === type).length;
       const newField: EditorField = {
         id: crypto.randomUUID(),
         page: currentPage - 1,
         type,
-        label: type === 'signature' ? 'Signature' : '',
+        label: `${FIELD_TYPE_LABEL[type]}${sameType ? ` ${sameType + 1}` : ''}`,
         required: type !== 'checkbox',
         x: (1 - size.width) / 2,
-        y: 0.45,
+        // Cascade new fields so they don't land exactly on top of each other.
+        y: Math.min(0.4 + (fieldsOnCurrentPage.length % 6) * 0.05, 0.9),
         width: size.width,
         height: size.height,
-        value: type === 'checkbox' ? false : null,
+        value: type === 'checkbox' ? true : null,
       };
       setFields((prev) => [...prev, newField]);
       setSelectedFieldId(newField.id);
-      setShowAddField(false);
+      if (type === 'signature') setSignaturePadTargetId(newField.id);
+      else if (type !== 'checkbox') setEditingFieldId(newField.id);
       return newField;
     },
-    [currentPage],
+    [currentPage, fields, fieldsOnCurrentPage.length],
   );
 
   function updateField(id: string, patch: Partial<EditorField>) {
@@ -108,11 +154,15 @@ export default function NewDocumentPage() {
   function deleteField(id: string) {
     setFields((prev) => prev.filter((f) => f.id !== id));
     setSelectedFieldId(null);
+    setEditingFieldId(null);
   }
 
-  function handleSignatureShortcut() {
-    const field = addField('signature');
-    setSignaturePadTargetId(field.id);
+  function openField(id: string) {
+    const field = fields.find((f) => f.id === id);
+    if (!field) return;
+    setSelectedFieldId(id);
+    if (field.type === 'signature' && isEmptyValue(field.value)) setSignaturePadTargetId(id);
+    else setEditingFieldId(id);
   }
 
   function handleSignatureConfirm(pngDataUrl: string) {
@@ -120,31 +170,27 @@ export default function NewDocumentPage() {
     setSignaturePadTargetId(null);
   }
 
+  function goToField(field: EditorField) {
+    setStep('editor');
+    setCurrentPage(field.page + 1);
+    setSelectedFieldId(field.id);
+    if (field.type === 'signature') setSignaturePadTargetId(field.id);
+    else setEditingFieldId(field.id);
+  }
+
+  // ── Review & finish ──────────────────────────────────────────────
   async function enterReview() {
-    setStep('review');
+    setSelectedFieldId(null);
+    setEditingFieldId(null);
     setReviewError(null);
-    try {
-      const res = await apiFetch('/api/usage/entitlement');
-      const json = (await res.json()) as { ok: boolean; data?: Entitlement; error?: { message: string } };
-      if (!res.ok || !json.ok || !json.data) {
-        throw new Error(
-          res.status === 401 ? 'Your session expired — go back to the start and sign in with Pi again.' : json.error?.message,
-        );
-      }
-      setEntitlement(json.data);
-    } catch (err) {
-      setReviewError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Could not check your completion status. Go back to editing and tap Finish again.',
-      );
-    }
+    setStep('review');
+    if (!revisionActive) await refreshEntitlement();
   }
 
   function triggerDownload(url: string) {
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'signed-document.pdf';
+    a.download = `${fileName}-signed.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -152,23 +198,21 @@ export default function NewDocumentPage() {
 
   async function handleFinish() {
     if (!sourcePdfBytes || missingRequired.length > 0 || finishing) return;
-    setFinishing(true);
     setReviewError(null);
+    const useRevision = revisionActive ? revision : null;
 
     try {
-      // Prefer, in order: a payment already made in this session, a
-      // paid-but-unused payment the server knows about, then a new one.
-      let paymentId: string | undefined = paidPaymentIdRef.current ?? entitlement?.unusedPaymentId ?? undefined;
-
-      if (!paymentId && entitlement?.requiresPayment) {
-        setFinishStage('paying');
-        const result = await runPiPayment(
-          completionIdRef.current,
-          entitlement.priceAmount,
-          'PiSign — document completion',
-        );
-        paymentId = result.piPaymentId;
-        paidPaymentIdRef.current = paymentId;
+      let paymentId: string | undefined;
+      if (!useRevision) {
+        // Prefer, in order: a payment already made in this session, a
+        // paid-but-unused payment the server knows about, then a new one.
+        paymentId = paidPaymentIdRef.current ?? entitlement?.unusedPaymentId ?? undefined;
+        if (!paymentId && entitlement?.requiresPayment) {
+          setFinishStage('paying');
+          const result = await runPiPayment(completionIdRef.current, entitlement.priceAmount, 'Inkwell — document completion');
+          paymentId = result.piPaymentId;
+          paidPaymentIdRef.current = paymentId;
+        }
       }
 
       setFinishStage('generating');
@@ -178,158 +222,276 @@ export default function NewDocumentPage() {
         'payload',
         JSON.stringify({
           completionId: completionIdRef.current,
-          fields: fields.map(({ id: _id, ...rest }) => rest),
-          ...(paymentId ? { paymentId } : {}),
+          fields: fields.map(({ id: _id, ...rest }) => ({ ...rest, label: rest.label.trim() || FIELD_TYPE_LABEL[rest.type] })),
+          ...(useRevision ? { revisionToken: useRevision.token } : paymentId ? { paymentId } : {}),
         }),
       );
 
       const res = await apiFetch('/api/completions', { method: 'POST', body: formData });
       if (!res.ok) {
-        const json = (await res.json().catch(() => null)) as { error?: { message: string } } | null;
-        throw new Error(json?.error?.message ?? 'Could not generate the final document');
+        const json = (await res.json().catch(() => null)) as { error?: { code?: string; message: string } } | null;
+        if (useRevision && res.status === 409) {
+          // Revision window closed — continue as a normal completion.
+          setRevision(null);
+          await refreshEntitlement();
+        }
+        throw new Error(
+          res.status === 401
+            ? 'Your sign-in expired. Go to the home screen and sign in with Pi again — your payment, if any, is kept.'
+            : (json?.error?.message ?? 'Could not create the final document. Please try again.'),
+        );
       }
 
       const blob = await res.blob();
       paidPaymentIdRef.current = null; // consumed by this completion
-      // Not revoked right after click(): some browsers cancel a download
-      // whose blob URL is revoked synchronously, and we keep it for
-      // "Download again" anyway.
-      const url = URL.createObjectURL(blob);
-      setResultUrl((previous) => {
-        if (previous) URL.revokeObjectURL(previous);
-        return url;
-      });
-      triggerDownload(url);
+      const token = res.headers.get('X-Revision-Token');
+      const remaining = Number(res.headers.get('X-Revision-Remaining'));
+      const expiresAt = Number(res.headers.get('X-Revision-Expires'));
+      setRevision(token && remaining > 0 && expiresAt ? { token, remaining, expiresAt } : null);
 
-      setFinishStage('done');
+      const url = URL.createObjectURL(blob);
+      setResultUrl(url);
+      triggerDownload(url);
+      setStep('done');
     } catch (err) {
-      setReviewError(err instanceof Error ? err.message : 'Something went wrong');
-      setFinishStage('idle');
+      setReviewError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
-      setFinishing(false);
+      setFinishStage('idle');
     }
+  }
+
+  function startRevision() {
+    // Each completion needs its own id; the document and fields stay as they were.
+    completionIdRef.current = crypto.randomUUID();
+    setIsRevising(true);
+    setReviewError(null);
+    setStep('editor');
+  }
+
+  function leaveToHome() {
+    if (step === 'editor' && fields.length > 0 && !isRevising) setConfirmLeave(true);
+    else router.push('/');
+  }
+
+  // ── Auth gate ────────────────────────────────────────────────────
+  if (authStatus !== 'authenticated') {
+    return (
+      <div className="flex min-h-[100dvh] flex-col">
+        <AppHeader />
+        <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-6 text-center">
+          {authStatus === 'restoring' ? (
+            <Spinner className="h-7 w-7 text-brand" />
+          ) : (
+            <>
+              <h1 className="text-xl font-semibold">Sign in to continue</h1>
+              <p className="mt-2 text-[15px] text-ink/60">Inkwell uses your Pi account to keep track of your free documents.</p>
+              <button
+                onClick={() => void login()}
+                disabled={authStatus === 'authenticating'}
+                className="btn-primary mt-6 h-14 w-full text-base"
+              >
+                {authStatus === 'authenticating' ? (
+                  <>
+                    <Spinner /> Waiting for Pi…
+                  </>
+                ) : (
+                  'Sign in with Pi'
+                )}
+              </button>
+              {authError && (
+                <div className="mt-4 w-full text-left">
+                  <ErrorNote>{authError}</ErrorNote>
+                </div>
+              )}
+              <Link href="/" className="btn-ghost mt-3">
+                Back to home
+              </Link>
+            </>
+          )}
+        </main>
+      </div>
+    );
   }
 
   // ── Upload step ──────────────────────────────────────────────────
   if (step === 'upload') {
     return (
-      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
-        <Link href="/" className="mb-8 text-sm text-ink/50">
-          ← Back
-        </Link>
-        <h1 className="text-2xl font-semibold text-ink">Choose a document</h1>
-        <p className="mt-2 text-sm text-ink/60">PDF, JPG, PNG, or DOCX. Nothing is stored on our servers.</p>
+      <div className="flex min-h-[100dvh] flex-col">
+        <AppHeader />
+        <main className="mx-auto w-full max-w-md flex-1 px-5 pb-10 pt-4">
+          <Link href="/" className="btn-ghost -ml-3 h-10 px-3 text-[15px]">
+            <IconChevronLeft /> Home
+          </Link>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight">Choose a document</h1>
+          <p className="mt-1.5 text-[15px] text-ink/60">You’ll place your entries on it in the next step.</p>
 
-        <label className="mt-8 flex h-40 w-full cursor-pointer flex-col items-center justify-center rounded-xl2 border-2 border-dashed border-ink/20 text-center">
-          <span className="text-sm font-medium text-ink/70">
-            {uploading ? 'Processing…' : 'Tap to choose a file'}
-          </span>
-          <input
-            type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.docx"
-            className="hidden"
-            disabled={uploading}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleFileChosen(file);
-            }}
-          />
-        </label>
+          <label
+            className={`card mt-6 flex min-h-[13rem] cursor-pointer flex-col items-center justify-center gap-3 border-2 border-dashed border-brand/30 px-6 py-8 text-center transition hover:border-brand/60 ${
+              uploading ? 'pointer-events-none opacity-80' : ''
+            }`}
+          >
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+              {uploading ? <Spinner className="h-6 w-6" /> : <IconUpload className="h-6 w-6" />}
+            </span>
+            <span className="text-[16px] font-semibold">{uploading ? 'Preparing your document…' : 'Tap to choose a file'}</span>
+            <span className="text-[13px] text-ink/50">PDF, JPG, PNG or DOCX · up to 25 MB</span>
+            <input
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.docx,application/pdf,image/png,image/jpeg,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              className="sr-only"
+              disabled={uploading}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = ''; // allow choosing the same file again after an error
+                if (file) void handleFileChosen(file);
+              }}
+            />
+          </label>
 
-        {uploadError && <p className="mt-4 text-sm text-red-600">{uploadError}</p>}
-      </main>
+          {uploadError && (
+            <div className="mt-4">
+              <ErrorNote>{uploadError}</ErrorNote>
+            </div>
+          )}
+
+          <p className="mt-6 text-[13px] leading-relaxed text-ink/50">
+            Your file is processed in memory to show it here and is never stored on our servers.
+          </p>
+        </main>
+      </div>
     );
   }
 
   // ── Editor step ──────────────────────────────────────────────────
   if (step === 'editor') {
+    const pages = pageCount || 1;
     return (
-      <main className="flex min-h-screen flex-col bg-paper">
-        <header className="flex h-14 items-center justify-between border-b border-ink/10 px-4">
-          <button onClick={() => setStep('upload')} className="text-sm font-medium text-ink/60">
-            Back
-          </button>
-          <div className="flex items-center gap-3 text-sm font-medium text-ink/70">
-            <button
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage <= 1}
-              className="disabled:opacity-30"
-            >
-              ‹
+      <div className="flex h-[100dvh] flex-col bg-[#ECEEEA]">
+        <header className="z-30 border-b border-line bg-white">
+          <div className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2 px-2">
+            <button onClick={leaveToHome} className="btn-ghost h-10 px-3" aria-label="Home">
+              <IconHome />
             </button>
-            Page {currentPage}/{pageCount || 1}
+            <div className="min-w-0 text-center">
+              <p className="truncate text-[14px] font-semibold">{fileName}</p>
+              <p className="text-[12px] text-ink/50">
+                {isRevising ? 'Revising · ' : ''}
+                {fields.length} field{fields.length === 1 ? '' : 's'}
+              </p>
+            </div>
             <button
-              onClick={() => setCurrentPage((p) => Math.min(pageCount, p + 1))}
-              disabled={currentPage >= pageCount}
-              className="disabled:opacity-30"
+              onClick={() => void enterReview()}
+              disabled={fields.length === 0}
+              className="btn-primary h-10 px-4 text-[14px]"
             >
-              ›
+              Finish
             </button>
           </div>
-          <button onClick={() => void enterReview()} className="text-sm font-medium text-accent">
-            Finish
-          </button>
         </header>
 
-        <div className="flex-1 overflow-auto p-4">
-          {pdfStatus === 'loading' && <p className="text-center text-sm text-ink/50">Loading document…</p>}
-          {pdfStatus === 'error' && <p className="text-center text-sm text-red-600">{pdfError}</p>}
-          {pdfDoc && (
-            <EditorPage
-              pdfDoc={pdfDoc}
-              pageNumber={currentPage}
-              fields={fieldsOnCurrentPage}
-              selectedFieldId={selectedFieldId}
-              onSelectField={setSelectedFieldId}
-              onMoveField={(id, x, y) => updateField(id, { x, y })}
-              onResizeField={(id, width, height) => updateField(id, { width, height })}
-            />
-          )}
+        <div className="flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto max-w-2xl px-3 pb-6 pt-4">
+            {pdfStatus === 'loading' && (
+              <div className="flex justify-center py-24">
+                <Spinner className="h-7 w-7 text-brand" />
+              </div>
+            )}
+            {pdfStatus === 'error' && <ErrorNote>{pdfError}</ErrorNote>}
+            {pdfDoc && (
+              <EditorPage
+                pdfDoc={pdfDoc}
+                pageNumber={currentPage}
+                fields={fieldsOnCurrentPage}
+                selectedFieldId={selectedFieldId}
+                onSelectField={(id) => {
+                  setSelectedFieldId(id);
+                  if (id !== editingFieldId) setEditingFieldId(null);
+                }}
+                onOpenField={openField}
+                onMoveField={(id, x, y) => updateField(id, { x, y })}
+                onResizeField={(id, width, height) => updateField(id, { width, height })}
+              />
+            )}
+            {fields.length === 0 && pdfDoc && (
+              <p className="mt-4 text-center text-[13px] text-ink/55">
+                Pick a tool below to place an entry, then drag it where it belongs.
+              </p>
+            )}
+            {selectedFieldId && !editingFieldId && (
+              <p className="mt-3 text-center text-[12px] text-ink/50">Drag to move · drag the dot to resize · tap again to edit</p>
+            )}
+          </div>
         </div>
 
-        {selectedField && (
-          <FieldPropertiesPanel
-            field={selectedField}
-            onChange={(patch) => updateField(selectedField.id, patch)}
-            onDelete={() => deleteField(selectedField.id)}
-            onOpenSignaturePad={() => setSignaturePadTargetId(selectedField.id)}
-          />
+        {pages > 1 && !editingField && (
+          <div className="flex justify-center bg-transparent py-2">
+            <div className="flex items-center gap-1 rounded-full border border-line bg-white px-1 py-1 shadow-card">
+              <button
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage <= 1}
+                className="rounded-full p-1.5 disabled:opacity-30"
+                aria-label="Previous page"
+              >
+                <IconChevronLeft />
+              </button>
+              <span className="min-w-[4.5rem] text-center text-[13px] font-medium tabular-nums">
+                Page {currentPage} / {pages}
+              </span>
+              <button
+                onClick={() => setCurrentPage((p) => Math.min(pages, p + 1))}
+                disabled={currentPage >= pages}
+                className="rounded-full p-1.5 disabled:opacity-30"
+                aria-label="Next page"
+              >
+                <IconChevronRight />
+              </button>
+            </div>
+          </div>
         )}
 
-        <nav className="flex h-16 items-center justify-around border-t border-ink/10 bg-white">
-          <button onClick={() => setShowAddField(true)} className="text-sm font-medium text-ink/70">
-            Fields
-          </button>
-          <button onClick={handleSignatureShortcut} className="text-sm font-medium text-ink/70">
-            Signature
-          </button>
-          <button onClick={() => setShowMore(true)} className="text-sm font-medium text-ink/70">
-            More
-          </button>
-        </nav>
-
-        {showAddField && (
-          <BottomSheet onClose={() => setShowAddField(false)} title="Add a field">
-            <div className="grid grid-cols-2 gap-3 p-4">
-              {(['text', 'date', 'checkbox', 'signature'] as FieldType[]).map((type) => (
+        {editingField ? (
+          <FieldPropertiesPanel
+            field={editingField}
+            onChange={(patch) => updateField(editingField.id, patch)}
+            onDelete={() => deleteField(editingField.id)}
+            onDone={() => {
+              setEditingFieldId(null);
+              setSelectedFieldId(null);
+            }}
+            onOpenSignaturePad={() => setSignaturePadTargetId(editingField.id)}
+          />
+        ) : (
+          <nav className="pb-safe border-t border-line bg-white pt-2" aria-label="Add a field">
+            <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1 px-2">
+              {TOOLS.map(({ type, label, icon: Icon }) => (
                 <button
                   key={type}
                   onClick={() => addField(type)}
-                  className="h-16 rounded-xl2 border border-ink/10 text-sm font-medium capitalize"
+                  disabled={!pdfDoc}
+                  className="flex h-14 flex-col items-center justify-center gap-1 rounded-xl text-[12px] font-medium text-ink/75 transition hover:bg-brand-soft active:scale-95 disabled:opacity-40"
                 >
-                  {type}
+                  <Icon className="h-[22px] w-[22px] text-brand" />
+                  {label}
                 </button>
               ))}
             </div>
-          </BottomSheet>
+          </nav>
         )}
 
-        {showMore && (
-          <BottomSheet onClose={() => setShowMore(false)} title="More">
-            <div className="flex flex-col gap-2 p-4">
-              <Link href="/" className="h-12 rounded-xl2 border border-ink/10 text-center text-sm font-medium leading-[3rem] text-red-600">
-                Start over
-              </Link>
+        {confirmLeave && (
+          <BottomSheet title="Leave this document?" onClose={() => setConfirmLeave(false)}>
+            <div className="px-5 pb-2">
+              <p className="text-[15px] text-ink/65">
+                Your entries aren’t saved anywhere, so they’ll be lost. You’ll stay signed in.
+              </p>
+              <div className="mt-5 flex flex-col gap-2">
+                <button onClick={() => setConfirmLeave(false)} className="btn-primary h-12 w-full">
+                  Keep editing
+                </button>
+                <button onClick={() => router.push('/')} className="btn-ghost h-12 w-full text-danger">
+                  Leave without finishing
+                </button>
+              </div>
             </div>
           </BottomSheet>
         )}
@@ -337,107 +499,192 @@ export default function NewDocumentPage() {
         {signaturePadTargetId && (
           <SignaturePad onConfirm={handleSignatureConfirm} onCancel={() => setSignaturePadTargetId(null)} />
         )}
-      </main>
+      </div>
     );
   }
 
-  // ── Review / payment / download step ────────────────────────────
-  return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col px-6 py-12">
-      <button onClick={() => setStep('editor')} className="mb-8 self-start text-sm text-ink/50">
-        ← Back to editing
-      </button>
-
-      <h1 className="text-2xl font-semibold text-ink">Review</h1>
-
-      {missingRequired.length > 0 ? (
-        <div className="mt-6 rounded-xl2 border border-amber-300 bg-amber-50 p-4">
-          <p className="text-sm font-medium text-amber-800">Missing required fields</p>
-          <ul className="mt-2 list-disc pl-5 text-sm text-amber-800">
-            {missingRequired.map((f) => (
-              <li key={f.id}>{f.label || f.type} (page {f.page + 1})</li>
-            ))}
-          </ul>
-        </div>
-      ) : finishStage === 'done' ? (
-        <div className="mt-6 flex flex-col gap-3">
-          <div className="rounded-xl2 border border-green-300 bg-green-50 p-4 text-sm text-green-800">
-            Your document has downloaded. Since nothing is stored on our servers, this is the only copy — save it
-            somewhere safe before leaving this screen.
+  // ── Done step: only "revise" or "home" from here ─────────────────
+  if (step === 'done') {
+    return (
+      <div className="flex min-h-[100dvh] flex-col">
+        <AppHeader />
+        <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pb-10 pt-10">
+          <div className="flex flex-col items-center text-center">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-brand text-white shadow-card">
+              <IconCheck className="h-8 w-8" />
+            </span>
+            <h1 className="mt-4 text-2xl font-bold tracking-tight">Your document is ready</h1>
+            <p className="mt-1.5 text-[15px] text-ink/60">The signed PDF is downloading to your device.</p>
           </div>
+
           {resultUrl && (
-            <>
-              <button
-                onClick={() => triggerDownload(resultUrl)}
-                className="h-12 w-full rounded-xl2 border border-ink/10 text-sm font-medium text-ink"
-              >
-                Download again
-              </button>
-              <a
-                href={resultUrl}
-                target="_blank"
-                rel="noopener"
-                className="text-center text-sm font-medium text-accent"
-              >
-                Download didn&apos;t start? Open the PDF
-              </a>
-            </>
+            <div className="card mt-6 p-4">
+              <p className="truncate text-[15px] font-semibold">{fileName}-signed.pdf</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button onClick={() => triggerDownload(resultUrl)} className="btn-secondary h-11 text-[14px]">
+                  <IconDownload /> Download
+                </button>
+                <a href={resultUrl} target="_blank" rel="noopener" className="btn-secondary h-11 text-[14px]">
+                  <IconExternal /> Open
+                </a>
+              </div>
+              <p className="mt-3 flex items-start gap-2 text-[12px] leading-relaxed text-ink/55">
+                <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                We don’t keep a copy. Save the file before you leave this screen.
+              </p>
+            </div>
           )}
-        </div>
-      ) : (
-        <div className="mt-6 flex flex-col gap-4">
-          <p className="text-sm text-ink/60">All required fields are filled.</p>
-          {entitlement && (
-            <p className="text-sm text-ink/60">
-              {paidPaymentIdRef.current || entitlement.unusedPaymentId
-                ? 'You already paid for a document that wasn’t delivered — this one is covered.'
-                : entitlement.requiresPayment
-                  ? `This will cost ${entitlement.priceAmount} ${entitlement.priceCurrency}.`
-                  : `${entitlement.freeCompletionsRemaining} free completion${entitlement.freeCompletionsRemaining === 1 ? '' : 's'} remaining — this one is free.`}
+
+          <div className="mt-auto flex flex-col gap-2 pt-8">
+            <button onClick={startRevision} className="btn-primary h-14 w-full text-base">
+              <IconEdit /> Revise this document
+            </button>
+            <p className="pb-1 text-center text-[12px] text-ink/50">
+              {revisionActive && revision
+                ? `Fixing something is free: ${revision.remaining} more time${revision.remaining === 1 ? '' : 's'} until ${formatTime(revision.expiresAt)}.`
+                : 'Revising now counts as a new document.'}
             </p>
-          )}
-          {finishing && (
-            <p className="text-sm font-medium text-amber-700">Please keep this screen open until the download starts.</p>
-          )}
-          <button
-            onClick={() => void handleFinish()}
-            disabled={finishing || !entitlement}
-            className="h-14 w-full rounded-xl2 bg-accent text-base font-medium text-white disabled:opacity-50"
-          >
-            {finishStage === 'paying'
-              ? 'Waiting for Pi payment…'
-              : finishStage === 'generating'
-                ? 'Generating…'
-                : entitlement?.requiresPayment && !paidPaymentIdRef.current && !entitlement.unusedPaymentId
-                  ? `Pay ${entitlement.priceAmount} ${entitlement.priceCurrency} & Download`
-                  : 'Download'}
-          </button>
+            <Link href="/" className="btn-secondary h-14 w-full text-base">
+              <IconHome /> Back to home
+            </Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // ── Review / payment step ────────────────────────────────────────
+  return (
+    <div className="flex min-h-[100dvh] flex-col">
+      <AppHeader />
+      <main className="mx-auto w-full max-w-md flex-1 px-5 pb-40 pt-4">
+        <button onClick={() => setStep('editor')} disabled={finishing} className="btn-ghost -ml-3 h-10 px-3 text-[15px]">
+          <IconChevronLeft /> Back to editing
+        </button>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight">Review & finish</h1>
+
+        <section className="card mt-5 divide-y divide-line">
+          <Row label="Document" value={fileName} />
+          <Row label="Pages" value={String(pageCount || 1)} />
+          <Row label="Entries" value={String(fields.length)} />
+        </section>
+
+        {missingRequired.length > 0 ? (
+          <section className="mt-5 rounded-xl2 border border-amber-300 bg-amber-50 p-4">
+            <p className="flex items-center gap-2 text-[15px] font-semibold text-amber-900">
+              <IconAlert className="h-5 w-5" /> Fill these in first
+            </p>
+            <ul className="mt-3 space-y-2">
+              {missingRequired.map((f) => (
+                <li key={f.id} className="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2.5">
+                  <span className="min-w-0 truncate text-[14px]">
+                    {f.label || FIELD_TYPE_LABEL[f.type]} <span className="text-ink/45">· page {f.page + 1}</span>
+                  </span>
+                  <button onClick={() => goToField(f)} className="shrink-0 text-[14px] font-semibold text-brand">
+                    Fill in
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : (
+          <PriceCard revision={revisionActive ? revision : null} entitlement={entitlement} paidAlready={!!paidPaymentIdRef.current} />
+        )}
+
+        {(reviewError ?? (!revisionActive ? entitlementError : null)) && (
+          <div className="mt-4">
+            <ErrorNote>{reviewError ?? entitlementError}</ErrorNote>
+          </div>
+        )}
+        {finishing && (
+          <p className="mt-4 text-center text-[13px] font-medium text-amber-700">Keep this screen open until the download starts.</p>
+        )}
+      </main>
+
+      {missingRequired.length === 0 && (
+        <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-line/70 bg-paper/95 pt-3 backdrop-blur">
+          <div className="mx-auto max-w-md px-5">
+            <button
+              onClick={() => void handleFinish()}
+              disabled={finishing || (!revisionActive && !entitlement)}
+              className="btn-primary h-14 w-full text-base"
+            >
+              {finishStage === 'paying' ? (
+                <>
+                  <Spinner /> Waiting for Pi payment…
+                </>
+              ) : finishStage === 'generating' ? (
+                <>
+                  <Spinner /> Creating your PDF…
+                </>
+              ) : needsPayment(revisionActive, entitlement, !!paidPaymentIdRef.current) && entitlement ? (
+                `Pay ${entitlement.priceAmount} ${formatCurrency(entitlement.priceCurrency)} & download`
+              ) : (
+                <>
+                  <IconDownload /> Create & download PDF
+                </>
+              )}
+            </button>
+          </div>
         </div>
       )}
-
-      {reviewError && <p className="mt-4 text-sm text-red-600">{reviewError}</p>}
-    </main>
-  );
-}
-
-function isEmptyValue(value: EditorField['value']): boolean {
-  if (value === null) return true;
-  if (typeof value === 'string') return value.trim().length === 0;
-  return false;
-}
-
-function BottomSheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="fixed inset-0 z-40 flex flex-col justify-end bg-black/30" onClick={onClose}>
-      <div className="rounded-t-xl2 bg-white" onClick={(e) => e.stopPropagation()}>
-        <div className="flex h-12 items-center justify-between border-b border-ink/10 px-4">
-          <span className="text-sm font-medium">{title}</span>
-          <button onClick={onClose} className="text-sm text-ink/50">
-            Close
-          </button>
-        </div>
-        {children}
-      </div>
     </div>
   );
+}
+
+function needsPayment(revisionActive: boolean, e: Entitlement | null, paidAlready: boolean): boolean {
+  return !revisionActive && !!e?.requiresPayment && !e.unusedPaymentId && !paidAlready;
+}
+
+function PriceCard({
+  revision,
+  entitlement,
+  paidAlready,
+}: {
+  revision: RevisionGrant | null;
+  entitlement: Entitlement | null;
+  paidAlready: boolean;
+}) {
+  let title: string;
+  let detail: string;
+  if (revision) {
+    title = 'Free revision';
+    detail = `You already finished this document. Changes are free until ${formatTime(revision.expiresAt)}.`;
+  } else if (!entitlement) {
+    return (
+      <section className="card mt-5 flex items-center gap-3 p-4 text-[14px] text-ink/60">
+        <Spinner className="h-4 w-4" /> Checking your free documents…
+      </section>
+    );
+  } else if (paidAlready || entitlement.unusedPaymentId) {
+    title = 'Already paid';
+    detail = 'You paid for a document that wasn’t delivered — this one is covered.';
+  } else if (!entitlement.requiresPayment) {
+    const left = entitlement.freeCompletionsRemaining - 1;
+    title = 'Free';
+    detail = `This uses 1 of your free documents (${left} left after this).`;
+  } else {
+    title = `${entitlement.priceAmount} ${formatCurrency(entitlement.priceCurrency)}`;
+    detail = 'You’ve used your free documents. You’ll approve the payment in Pi, then the PDF downloads.';
+  }
+  return (
+    <section className="card mt-5 p-4">
+      <p className="text-[13px] font-medium uppercase tracking-wide text-ink/45">Cost</p>
+      <p className="mt-1 text-2xl font-bold tracking-tight">{title}</p>
+      <p className="mt-1 text-[14px] leading-snug text-ink/60">{detail}</p>
+    </section>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-4 py-3 text-[15px]">
+      <span className="text-ink/55">{label}</span>
+      <span className="min-w-0 truncate font-medium">{value}</span>
+    </div>
+  );
+}
+
+function formatTime(unixSeconds: number): string {
+  return new Date(unixSeconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }

@@ -14,7 +14,7 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 // Known audit event names. Kept as a union of string literals (not a
 // closed enum) so AuditService can still accept a new event name
 // without a model migration — see AuditService for the widening rule.
-// Nothing here should ever include document content. PiSign is
+// Nothing here should ever include document content. Inkwell is
 // fully ephemeral (see /docs/architecture-decisions.md) — the audit
 // trail records that an action happened and, for completions, a
 // content hash for tamper-evidence, never the content itself.

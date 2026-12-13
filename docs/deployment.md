@@ -1,7 +1,7 @@
-# Deploying PiSign to Pi Testnet
+# Deploying Inkwell to Pi Testnet
 
 Goal: a hosted HTTPS URL that opens inside the Pi Browser, signs Pioneers in,
-gives 2 free completions, then takes a real (Test-Pi) payment for the 3rd.
+gives 2 free completions, then takes a (Test-Pi) payment of 5 Pi per document.
 
 Portal and host UIs change; if a label below doesn't match exactly, look for
 the closest equivalent. Pi's own docs: https://developers.minepi.com/docs
@@ -24,7 +24,7 @@ Hosts deploy from a Git repo. The project isn't one yet:
 cd D:\programming_files\pisign
 git init
 git add .
-git commit -m "PiSign MVP"
+git commit -m "Inkwell MVP"
 ```
 
 Create an empty **private** repo on GitHub, then push it (`git remote add origin …` and `git push -u origin main`).
@@ -73,7 +73,7 @@ first deploy and add it in step 5. Then skip to item 5 below.
    | `NEXT_PUBLIC_PI_SANDBOX` | `false`: this deploy is opened in the real Pi Browser |
    | `PI_SANDBOX` | `false` |
    | `NEXT_PUBLIC_SUPPORT_EMAIL` | optional contact address for /privacy and /terms |
-   | `FREE_COMPLETIONS_LIMIT` / `COMPLETION_PRICE_PI` | optional, defaults `2` / `1` |
+   | `FREE_COMPLETIONS_LIMIT` / `COMPLETION_PRICE_PI` | optional, defaults `2` / `5` |
 
    `NEXT_PUBLIC_*` values are compiled into the browser bundle, so they must be
    present at **build** time. The Dockerfile declares them as `ARG`s; Render and
@@ -90,7 +90,7 @@ first deploy and add it in step 5. Then skip to item 5 below.
 Do this **inside the Pi Browser** on your phone: open the Developer Portal
 (`pi://develop.pinet.com`, also reachable as `develop.pi`).
 
-If you already have the Testnet app (for PiSign: `esigning-srmt`), **edit it — don't
+If you already have the Testnet app (for Inkwell: `esigning-srmt`), **edit it — don't
 create a new one**: its API key and app wallet are what the Sandbox payment test used.
 Otherwise: **New App** → **Pi Testnet** (the network can't be changed later).
 
@@ -115,7 +115,7 @@ Open the app from the Portal (or its App URL) **in the Pi Browser** and check:
 - [ ] Add text, date, checkbox, and signature fields; drag and resize; draw a signature
 - [ ] Finish → "2 free completions remaining" → Download works **inside the Pi Browser**.
       If nothing downloads, try "Open the PDF"; note which works.
-- [ ] Second completion is free; the third shows "Pay 1 PI & Download"
+- [ ] Second completion is free; the third shows "Pay 5 Pi & download"
 - [ ] Pay with Test-Pi → approve → the PDF downloads; the home page counter updates
 - [ ] Cancel a payment mid-way → you get a clear message and can retry
 - [ ] Close the Pi Browser during a payment, reopen, sign in → next payment still works

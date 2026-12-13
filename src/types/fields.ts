@@ -24,4 +24,5 @@ export const completionRequestSchema = z.object({
   completionId: z.string().uuid(),
   fields: z.array(fieldInputSchema).max(500),
   paymentId: z.string().optional(),
+  revisionToken: z.string().max(2000).optional(),
 });

@@ -5,6 +5,7 @@ import { AuditService } from './AuditService';
 import { sha256Hex } from '@/lib/crypto/hash';
 import { ConflictError, PaymentRequiredError } from '@/lib/errors/AppError';
 import type { FieldInput } from '@/types/fields';
+import { MAX_REVISIONS, issueRevisionToken, verifyRevisionToken, type RevisionGrant } from '@/lib/revision';
 
 export interface RunCompletionInput {
   userId: string;
@@ -12,10 +13,20 @@ export interface RunCompletionInput {
   pdfBytes: Buffer;
   fields: FieldInput[];
   paymentId?: string;
+  /** A free-revision grant from a previous completion of the same document. */
+  revisionToken?: string;
+}
+
+export interface RevisionInfo {
+  token: string;
+  remaining: number;
+  expiresAt: number; // unix seconds
 }
 
 export interface RunCompletionResult {
   finalBytes: Buffer;
+  /** Lets the Pioneer revise and re-finish this document for free; null when none are left. */
+  revision: RevisionInfo | null;
 }
 
 export const CompletionService = {
@@ -36,13 +47,35 @@ export const CompletionService = {
       );
     }
 
+    const sourceSha256 = sha256Hex(input.pdfBytes);
+
+    // A revision must be checked before anything else is decided, but
+    // (like everything else) consumes nothing until generation succeeds.
+    let grant: RevisionGrant | null = null;
+    if (input.revisionToken) {
+      grant = await verifyRevisionToken(input.revisionToken);
+      const usable =
+        grant !== null &&
+        grant.userId === input.userId &&
+        grant.sourceSha256 === sourceSha256 &&
+        grant.remaining > 0 &&
+        !(await AuditService.hasRevisionBeenUsed(input.userId, grant.jti));
+      if (!usable) {
+        throw new ConflictError(
+          'The free revision for this document has expired or was already used. Tap Finish again to continue as a new document.',
+        );
+      }
+    }
+
     // Any ValidationError thrown inside here (missing required
     // fields, malformed PDF, bad signature image) propagates before
     // anything below runs.
     const finalBytes = await PdfService.fillAndRender(input.pdfBytes, input.fields);
 
     let paidWith: string | null = null;
-    if (input.paymentId) {
+    if (grant) {
+      // Free revision of a document that was already completed — nothing to consume.
+    } else if (input.paymentId) {
       await PiPaymentService.consumeCompletedPayment(input.userId, input.paymentId, input.completionId);
       await UsageService.recordPaidCompletion(input.userId);
       paidWith = input.paymentId;
@@ -67,13 +100,22 @@ export const CompletionService = {
       completionId: input.completionId,
       event: 'completion.succeeded',
       metadata: {
-        sourceSha256: sha256Hex(input.pdfBytes),
+        sourceSha256,
         finalSha256: sha256Hex(finalBytes),
         fieldCount: input.fields.length,
         paidWith,
+        ...(grant ? { revisionJti: grant.jti } : {}),
       },
     });
 
-    return { finalBytes };
+    const remaining = grant ? grant.remaining - 1 : MAX_REVISIONS;
+    let revision: RevisionInfo | null = null;
+    if (remaining > 0) {
+      // Revisions share the first completion's window; they don't extend it.
+      const issued = await issueRevisionToken({ userId: input.userId, sourceSha256, remaining }, grant?.expiresAt);
+      revision = { token: issued.token, remaining, expiresAt: issued.expiresAt };
+    }
+
+    return { finalBytes, revision };
   },
 };

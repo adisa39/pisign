@@ -33,7 +33,7 @@ export function SignaturePad({ onConfirm, onCancel }: SignaturePadProps) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2.5 * (window.devicePixelRatio || 1);
-    ctx.strokeStyle = '#0B0B0C';
+    ctx.strokeStyle = '#05050D';
     for (const stroke of strokesRef.current) {
       if (stroke.length < 2) continue;
       const [first, ...rest] = stroke;
@@ -48,11 +48,20 @@ export function SignaturePad({ onConfirm, onCancel }: SignaturePadProps) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
-    redraw();
+    const fit = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      // Resizing wipes the canvas and the stroke coordinates no longer
+      // match, so start fresh rather than show a distorted signature.
+      strokesRef.current = [];
+      setHasStrokes(false);
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      redraw();
+    };
+    fit();
+    window.addEventListener('orientationchange', fit);
+    return () => window.removeEventListener('orientationchange', fit);
   }, [redraw]);
 
   function toCanvasPoint(e: React.PointerEvent<HTMLCanvasElement>): Point {
@@ -79,7 +88,7 @@ export function SignaturePad({ onConfirm, onCancel }: SignaturePadProps) {
     if (ctx && a && b) {
       ctx.lineCap = 'round';
       ctx.lineWidth = 2.5 * (window.devicePixelRatio || 1);
-      ctx.strokeStyle = '#0B0B0C';
+      ctx.strokeStyle = '#05050D';
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
@@ -114,41 +123,44 @@ export function SignaturePad({ onConfirm, onCancel }: SignaturePadProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-paper">
-      <div className="flex h-14 items-center justify-between border-b border-ink/10 px-4">
-        <button onClick={onCancel} className="text-sm font-medium text-ink/60">
+    <div className="fixed inset-0 z-50 flex flex-col bg-paper" role="dialog" aria-modal="true" aria-label="Draw your signature">
+      <div className="flex h-14 items-center justify-between border-b border-line bg-white px-2">
+        <button onClick={onCancel} className="btn-ghost h-10 px-3 text-[15px]">
           Cancel
         </button>
-        <span className="text-sm font-medium">Sign</span>
-        <button onClick={handleUndo} disabled={!hasStrokes} className="text-sm font-medium text-ink/60 disabled:opacity-30">
+        <span className="text-[15px] font-semibold">Draw your signature</span>
+        <button onClick={handleUndo} disabled={!hasStrokes} className="btn-ghost h-10 px-3 text-[15px]">
           Undo
         </button>
       </div>
 
-      <div className="flex flex-1 items-center justify-center p-4">
-        <canvas
-          ref={canvasRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={handlePointerUp}
-          className="h-64 w-full touch-none rounded-xl2 border-2 border-dashed border-ink/20 bg-white"
-        />
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4">
+        <div className="relative w-full max-w-2xl">
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={handlePointerUp}
+            className="h-64 w-full touch-none rounded-xl2 border border-line bg-white shadow-card sm:h-80"
+          />
+          {/* Signing line — a guide only, not part of the exported image. */}
+          <div className="pointer-events-none absolute inset-x-8 bottom-14 border-b border-dashed border-ink/20" />
+          {!hasStrokes && (
+            <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-[15px] text-ink/35">
+              Sign here with your finger
+            </p>
+          )}
+        </div>
+        <p className="text-[12px] text-ink/45">Tip: turn your phone sideways for more room.</p>
       </div>
 
-      <div className="flex gap-3 border-t border-ink/10 p-4">
-        <button
-          onClick={handleClear}
-          className="h-14 flex-1 rounded-xl2 border border-ink/10 text-base font-medium text-ink"
-        >
+      <div className="pb-safe flex gap-3 border-t border-line bg-white px-4 pt-3">
+        <button onClick={handleClear} disabled={!hasStrokes} className="btn-secondary h-14 flex-1">
           Clear
         </button>
-        <button
-          onClick={handleConfirm}
-          disabled={!hasStrokes}
-          className="h-14 flex-1 rounded-xl2 bg-accent text-base font-medium text-white disabled:opacity-40"
-        >
-          Confirm
+        <button onClick={handleConfirm} disabled={!hasStrokes} className="btn-primary h-14 flex-[2]">
+          Use signature
         </button>
       </div>
     </div>

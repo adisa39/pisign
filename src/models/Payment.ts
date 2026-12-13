@@ -7,7 +7,7 @@ const paymentSchema = new Schema(
 
     // Client-generated UUID correlating this payment to one
     // completion attempt. Nothing about the document itself is
-    // stored — PiSign never persists document content (see
+    // stored — Inkwell never persists document content (see
     // /docs/architecture-decisions.md) — this is purely a
     // correlation key so a resumed /api/completions call after the
     // Pi payment sheet closes can find its payment.

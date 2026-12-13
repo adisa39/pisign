@@ -1,4 +1,4 @@
-# Render Blueprint for the PiSign Testnet deploy.
+# Render Blueprint for the Inkwell Testnet deploy.
 # Render → New → Blueprint → pick this repo. Render prompts for every
 # `sync: false` value; secrets are entered there, never committed here.
 # See docs/deployment.md.
@@ -41,6 +41,6 @@ services:
       - key: FREE_COMPLETIONS_LIMIT
         value: "2"
       - key: COMPLETION_PRICE_PI
-        value: "1"
+        value: "5"
       - key: LOG_LEVEL
         value: info

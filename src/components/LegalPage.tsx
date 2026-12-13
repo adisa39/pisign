@@ -5,7 +5,7 @@ export function LegalPage({ title, updated, children }: { title: string; updated
   return (
     <main className="mx-auto max-w-2xl px-6 py-12 text-ink">
       <Link href="/" className="text-sm text-ink/50">
-        ← PiSign
+        ← Inkwell
       </Link>
       <h1 className="mt-6 text-3xl font-semibold tracking-tight">{title}</h1>
       <p className="mt-2 text-sm text-ink/50">Last updated {updated}</p>
@@ -17,7 +17,7 @@ export function LegalPage({ title, updated, children }: { title: string; updated
             {supportEmail}
           </a>
         ) : (
-          'Contact the PiSign team through the app’s listing in the Pi Browser.'
+          'Contact the Inkwell team through the app’s listing in the Pi Browser.'
         )}
       </p>
     </main>

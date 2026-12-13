@@ -32,22 +32,27 @@ export async function POST(req: Request) {
       throw new ValidationError('Expected a PDF — convert other file types via /api/uploads/convert first');
     }
 
-    const { finalBytes } = await CompletionService.run({
+    const { finalBytes, revision } = await CompletionService.run({
       userId: session.userId,
       completionId: payload.data.completionId,
       pdfBytes: validated.buffer,
       fields: payload.data.fields,
       paymentId: payload.data.paymentId,
+      revisionToken: payload.data.revisionToken,
     });
 
-    return new Response(finalBytes, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': 'attachment; filename="signed-document.pdf"',
-        'Cache-Control': 'no-store',
-      },
-    });
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'attachment; filename="signed-document.pdf"',
+      'Cache-Control': 'no-store',
+    };
+    if (revision) {
+      headers['X-Revision-Token'] = revision.token;
+      headers['X-Revision-Remaining'] = String(revision.remaining);
+      headers['X-Revision-Expires'] = String(revision.expiresAt);
+    }
+
+    return new Response(finalBytes, { status: 200, headers });
   } catch (err) {
     return fail(err, { route: 'POST /api/completions' });
   }

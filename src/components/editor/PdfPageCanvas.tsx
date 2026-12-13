@@ -1,64 +1,84 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+
+export interface PageSizePt {
+  width: number;
+  height: number;
+}
 
 interface PdfPageCanvasProps {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number; // 1-indexed, matching pdf.js convention
   className?: string;
+  /** Page size in PDF points (the visible CropBox), once known. */
+  onPageSize?: (size: PageSizePt) => void;
 }
 
-export function PdfPageCanvas({ pdfDoc, pageNumber, className }: PdfPageCanvasProps) {
+/**
+ * Renders one page at the container's width (sharp on high-DPI
+ * screens) and re-renders when that width changes — e.g. rotating the
+ * phone — so the page and the field overlay always line up.
+ */
+export function PdfPageCanvas({ pdfDoc, pageNumber, className, onPageSize }: PdfPageCanvasProps) {
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
-  const renderTaskRef = useRef<ReturnType<import('pdfjs-dist').PDFPageProxy['render']> | null>(null);
+  const [page, setPage] = useState<PDFPageProxy | null>(null);
+  const [width, setWidth] = useState(0);
+  const renderTaskRef = useRef<ReturnType<PDFPageProxy['render']> | null>(null);
+  const onPageSizeRef = useRef(onPageSize);
+  onPageSizeRef.current = onPageSize;
 
   useEffect(() => {
     let cancelled = false;
-
-    async function render() {
-      const page = await pdfDoc.getPage(pageNumber);
+    setPage(null);
+    void pdfDoc.getPage(pageNumber).then((p) => {
       if (cancelled) return;
-
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-
-      const containerWidth = canvas.parentElement?.clientWidth ?? 600;
-      const baseViewport = page.getViewport({ scale: 1 });
-      const dpr = window.devicePixelRatio || 1;
-      const scale = (containerWidth / baseViewport.width) * dpr;
-      const viewport = page.getViewport({ scale });
-
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      canvas.style.width = `${containerWidth}px`;
-      canvas.style.height = `${containerWidth * (baseViewport.height / baseViewport.width)}px`;
-
-      const context = canvas.getContext('2d');
-      if (!context) return;
-
-      // Cancel any in-flight render for a previous page before
-      // starting a new one on the same canvas — pdf.js throws if two
-      // renders race on the same canvas context.
-      renderTaskRef.current?.cancel();
-      const task = page.render({ canvasContext: context, viewport });
-      renderTaskRef.current = task;
-      await task.promise.catch(() => undefined); // swallow "cancelled" rejections from the line above
-
-      if (!cancelled) setAspectRatio(baseViewport.height / baseViewport.width);
-    }
-
-    void render();
+      const vp = p.getViewport({ scale: 1 });
+      onPageSizeRef.current?.({ width: vp.width, height: vp.height });
+      setPage(p);
+    });
     return () => {
       cancelled = true;
-      renderTaskRef.current?.cancel();
     };
   }, [pdfDoc, pageNumber]);
 
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.round(entries[0]?.contentRect.width ?? 0);
+      setWidth((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!page || !canvas || width <= 0) return;
+    const base = page.getViewport({ scale: 1 });
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const viewport = page.getViewport({ scale: (width / base.width) * dpr });
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    const context = canvas.getContext('2d');
+    if (!context) return;
+
+    // pdf.js throws if two renders race on one canvas — cancel the old one.
+    renderTaskRef.current?.cancel();
+    const task = page.render({ canvasContext: context, viewport });
+    renderTaskRef.current = task;
+    task.promise.catch(() => undefined); // "cancelled" rejections are expected
+    return () => task.cancel();
+  }, [page, width]);
+
+  const aspect = page ? page.getViewport({ scale: 1 }).height / page.getViewport({ scale: 1 }).width : 1.414;
+
   return (
-    <div className="relative w-full" style={aspectRatio ? { aspectRatio: `1 / ${aspectRatio}` } : undefined}>
-      <canvas ref={canvasRef} className={className} />
+    <div ref={wrapperRef} className="relative w-full" style={{ aspectRatio: `1 / ${aspect}` }}>
+      <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full bg-white ${className ?? ''}`} />
     </div>
   );
 }

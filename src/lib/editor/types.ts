@@ -14,10 +14,10 @@ export interface EditorField {
 }
 
 export const DEFAULT_FIELD_SIZE: Record<FieldType, { width: number; height: number }> = {
-  text: { width: 0.32, height: 0.035 },
-  date: { width: 0.22, height: 0.035 },
-  checkbox: { width: 0.035, height: 0.035 },
-  signature: { width: 0.32, height: 0.08 },
+  text: { width: 0.36, height: 0.03 },
+  date: { width: 0.2, height: 0.03 },
+  checkbox: { width: 0.03, height: 0.022 },
+  signature: { width: 0.32, height: 0.07 },
 };
 
 export const FIELD_TYPE_LABEL: Record<FieldType, string> = {
@@ -26,3 +26,9 @@ export const FIELD_TYPE_LABEL: Record<FieldType, string> = {
   checkbox: 'Checkbox',
   signature: 'Signature',
 };
+
+export function isEmptyValue(value: EditorField['value']): boolean {
+  if (value === null) return true;
+  if (typeof value === 'string') return value.trim().length === 0;
+  return false; // false is a valid checkbox answer
+}

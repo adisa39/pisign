@@ -1,76 +1,125 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePiAuth } from '@/lib/pi/usePiAuth';
-import { apiFetch } from '@/lib/api/apiFetch';
+import { useAuth } from '@/lib/pi/AuthProvider';
+import { describePlan, useEntitlement } from '@/lib/useEntitlement';
+import { AppHeader, ErrorNote } from '@/components/ui/Shell';
+import { LogoMark } from '@/components/brand/Logo';
+import { IconDownload, IconPen, IconShield, IconUpload, Spinner } from '@/components/ui/Icons';
 
-interface Entitlement {
-  requiresPayment: boolean;
-  freeCompletionsRemaining: number;
-  priceAmount: number;
-  priceCurrency: string;
-}
+const STEPS = [
+  { icon: IconUpload, title: 'Upload', text: 'PDF, photo (JPG/PNG) or Word (DOCX)' },
+  { icon: IconPen, title: 'Fill & sign', text: 'Type text, pick dates, tick boxes, draw your signature' },
+  { icon: IconDownload, title: 'Download', text: 'Get the finished PDF straight to your device' },
+];
 
 export default function HomePage() {
-  const { status, user, error, login } = usePiAuth();
-  const [entitlement, setEntitlement] = useState<Entitlement | null>(null);
-
-  useEffect(() => {
-    if (status !== 'authenticated') return;
-    let cancelled = false;
-    apiFetch('/api/usage/entitlement')
-      .then((res) => res.json())
-      .then((json: { ok: boolean; data?: Entitlement }) => {
-        if (!cancelled && json.ok && json.data) setEntitlement(json.data);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [status]);
+  const { status, user, error, login, logout } = useAuth();
+  const signedIn = status === 'authenticated';
+  const { entitlement } = useEntitlement(signedIn);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
-      <h1 className="text-4xl font-semibold tracking-tight text-ink">Fill. Sign. Download.</h1>
-      <p className="mt-3 text-base text-ink/60">
-        Upload a document, fill it in, sign it by hand, and get a finished PDF — right inside Pi
-        Browser. Nothing you upload or sign is stored on our servers.
-      </p>
+    <div className="flex min-h-[100dvh] flex-col">
+      <AppHeader />
 
-      {status !== 'authenticated' ? (
-        <button
-          onClick={login}
-          disabled={status === 'authenticating'}
-          className="mt-10 h-14 w-full rounded-xl2 bg-accent text-base font-medium text-white transition active:scale-[0.98] disabled:opacity-60"
-        >
-          {status === 'authenticating' ? 'Signing in…' : 'Sign in with Pi'}
-        </button>
-      ) : (
-        <div className="mt-10 flex flex-col gap-3">
-          <p className="text-sm text-ink/60">Signed in as {user?.username}</p>
-          {entitlement && (
-            <p className="text-sm text-ink/60">
-              {entitlement.requiresPayment
-                ? `${entitlement.priceAmount} ${entitlement.priceCurrency} per document from here on`
-                : `${entitlement.freeCompletionsRemaining} free completion${entitlement.freeCompletionsRemaining === 1 ? '' : 's'} remaining`}
-            </p>
-          )}
-          <Link
-            href="/new"
-            className="flex h-14 w-full items-center justify-center rounded-xl2 bg-accent text-base font-medium text-white transition active:scale-[0.98]"
-          >
-            Create document
-          </Link>
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pb-36 pt-8">
+        <div className="flex items-center gap-3">
+          <LogoMark size={52} />
+          <div>
+            <p className="text-[13px] font-medium uppercase tracking-wide text-brand">Document signing</p>
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight">Fill. Sign. Download.</h1>
+          </div>
         </div>
-      )}
+        <p className="mt-4 text-[15px] leading-relaxed text-ink/65">
+          Fill in and sign any document right inside the Pi Browser — no printing, no scanning.
+        </p>
 
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+        {signedIn && (
+          <section className="card mt-6 flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="min-w-0">
+              <p className="truncate text-[13px] text-ink/55">Signed in as @{user?.username}</p>
+              <p className="text-[15px] font-semibold">{entitlement ? describePlan(entitlement) : ' '}</p>
+            </div>
+            {entitlement && !entitlement.requiresPayment && !entitlement.unusedPaymentId && (
+              <span className="shrink-0 rounded-full bg-brand-soft px-2.5 py-1 text-[12px] font-semibold text-brand-dark">
+                Free
+              </span>
+            )}
+          </section>
+        )}
 
-      <footer className="mt-12 flex gap-4 text-xs text-ink/40">
-        <Link href="/privacy">Privacy</Link>
-        <Link href="/terms">Terms</Link>
-      </footer>
-    </main>
+        <ol className="mt-6 space-y-3">
+          {STEPS.map(({ icon: Icon, title, text }, i) => (
+            <li key={title} className="card flex items-center gap-3.5 px-4 py-3.5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
+                <Icon />
+              </span>
+              <div>
+                <p className="text-[15px] font-semibold">
+                  <span className="mr-1.5 text-ink/35">{i + 1}.</span>
+                  {title}
+                </p>
+                <p className="text-[13px] leading-snug text-ink/60">{text}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+
+        <p className="mt-6 flex items-start gap-2.5 text-[13px] leading-relaxed text-ink/60">
+          <IconShield className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+          Your documents never leave this session: nothing you upload or sign is stored on our servers.
+        </p>
+
+        {error && (
+          <div className="mt-5">
+            <ErrorNote>{error}</ErrorNote>
+          </div>
+        )}
+
+        <footer className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-ink/45">
+          <Link href="/privacy" className="hover:text-ink">
+            Privacy
+          </Link>
+          <Link href="/terms" className="hover:text-ink">
+            Terms
+          </Link>
+          {signedIn && (
+            <button onClick={logout} className="hover:text-ink">
+              Sign out
+            </button>
+          )}
+        </footer>
+      </main>
+
+      {/* Primary action stays within thumb reach on phones. */}
+      <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-line/70 bg-paper/95 pt-3 backdrop-blur">
+        <div className="mx-auto max-w-md px-5">
+          {status === 'restoring' ? (
+            <button key="restoring" className="btn-primary h-14 w-full" disabled>
+              <Spinner /> Loading…
+            </button>
+          ) : signedIn ? (
+            <Link key="create" href="/new" className="btn-primary h-14 w-full text-base">
+              <IconUpload /> Create a document
+            </Link>
+          ) : (
+            <button
+              key="sign-in"
+              onClick={() => void login()}
+              disabled={status === 'authenticating'}
+              className="btn-primary h-14 w-full text-base"
+            >
+              {status === 'authenticating' ? (
+                <>
+                  <Spinner /> Waiting for Pi…
+                </>
+              ) : (
+                'Sign in with Pi'
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

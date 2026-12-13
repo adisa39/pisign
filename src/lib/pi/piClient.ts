@@ -26,7 +26,7 @@ export const piClient = {
   init(): void {
     if (initialized) return;
     if (!window.Pi) {
-      throw new Error('Pi SDK not found — please open PiSign in the Pi Browser.');
+      throw new Error('Pi SDK not found — please open Inkwell in the Pi Browser.');
     }
     window.Pi.init({
       version: process.env.NEXT_PUBLIC_PI_SDK_VERSION ?? '2.0',

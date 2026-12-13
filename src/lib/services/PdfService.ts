@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { ValidationError } from '@/lib/errors/AppError';
 import type { FieldInput } from '@/types/fields';
+import { TEXT_PADDING_PT, fitImage, fitTextSize, textBaselineFromBottom } from '@/lib/fieldLayout';
 
 const SIGNATURE_DATA_URL_PREFIX = 'data:image/png;base64,';
 
@@ -111,14 +112,16 @@ function drawText(
   width: number,
   height: number,
 ): void {
-  const fontSize = Math.max(8, Math.min(16, height * 0.6));
-  page.drawText(text, {
-    x: x + 2,
-    y: y + (height - fontSize) / 2,
+  // Same rule as the editor preview (src/lib/fieldLayout.ts): one line,
+  // shrunk to fit the box, so the PDF matches what the Pioneer saw.
+  const singleLine = text.replace(/\r?\n/g, ' ');
+  const fontSize = fitTextSize(singleLine, width, height, (t, size) => font.widthOfTextAtSize(t, size));
+  page.drawText(singleLine, {
+    x: x + TEXT_PADDING_PT,
+    y: y + textBaselineFromBottom(height, fontSize),
     size: fontSize,
     font,
     color: rgb(0.02, 0.02, 0.05),
-    maxWidth: Math.max(0, width - 4),
   });
 }
 
@@ -170,13 +173,7 @@ async function drawSignature(
   } catch {
     throw new ValidationError('Signature image could not be read');
   }
-  const scale = Math.min(width / image.width, height / image.height, 1);
-  const drawWidth = image.width * scale;
-  const drawHeight = image.height * scale;
-  page.drawImage(image, {
-    x: x + (width - drawWidth) / 2,
-    y: y + (height - drawHeight) / 2,
-    width: drawWidth,
-    height: drawHeight,
-  });
+  // Fit (not just shrink) to the box, exactly like the editor preview.
+  const fit = fitImage(image.width, image.height, width, height);
+  page.drawImage(image, { x: x + fit.x, y: y + fit.y, width: fit.width, height: fit.height });
 }

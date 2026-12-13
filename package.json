@@ -11,32 +11,34 @@
     "lint": "eslint . --ext .ts,.tsx",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check:db": "node scripts/check-db.mjs"
+    "check:db": "node scripts/check-db.mjs",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
-    "next": "14.2.35",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
+    "jose": "5.9.3",
     "mongoose": "8.6.3",
+    "next": "14.2.35",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "4.10.38",
     "pino": "9.4.0",
     "pino-pretty": "11.2.2",
-    "zod": "3.23.8",
-    "jose": "5.9.3",
-    "pdf-lib": "1.17.1",
-    "pdfjs-dist": "4.10.38"
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "zod": "3.23.8"
   },
   "devDependencies": {
-    "typescript": "5.5.4",
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "20.14.15",
     "@types/react": "18.3.5",
     "@types/react-dom": "18.3.0",
-    "tailwindcss": "3.4.10",
-    "postcss": "8.4.41",
+    "@typescript-eslint/eslint-plugin": "7.18.0",
+    "@typescript-eslint/parser": "7.18.0",
     "autoprefixer": "10.4.20",
     "eslint": "8.57.0",
     "eslint-config-next": "14.2.35",
-    "@typescript-eslint/eslint-plugin": "7.18.0",
-    "@typescript-eslint/parser": "7.18.0",
+    "postcss": "8.4.41",
+    "tailwindcss": "3.4.10",
+    "typescript": "5.5.4",
     "vitest": "2.0.5"
   }
 }

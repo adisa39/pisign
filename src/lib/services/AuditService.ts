@@ -46,4 +46,15 @@ export const AuditService = {
     const existing = await AuditEvent.findOne({ userId, completionId, event: 'completion.succeeded' }).lean();
     return existing !== null;
   },
+
+  /** Whether this free-revision grant (by its one-time id) was already used. */
+  async hasRevisionBeenUsed(userId: string, revisionJti: string): Promise<boolean> {
+    await connectToDatabase();
+    const existing = await AuditEvent.findOne({
+      userId,
+      event: 'completion.succeeded',
+      'metadata.revisionJti': revisionJti,
+    }).lean();
+    return existing !== null;
+  },
 };
