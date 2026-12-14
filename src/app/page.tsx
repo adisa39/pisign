@@ -1,6 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { apiFetch } from '@/lib/api/apiFetch';
+import { isPiEnvironment } from '@/lib/pi/environment';
 import { useAuth } from '@/lib/pi/AuthProvider';
 import { describePlan, useEntitlement } from '@/lib/useEntitlement';
 import { AppHeader, ErrorNote } from '@/components/ui/Shell';
@@ -18,6 +21,24 @@ export default function HomePage() {
   const signedIn = status === 'authenticated';
   const { entitlement } = useEntitlement(signedIn);
 
+  // In the Pi Browser: a document prepared in a regular browser that is
+  // waiting for payment (in case the PiNet link landed here, not on /pay).
+  const [pendingPayToken, setPendingPayToken] = useState<string | null>(null);
+  useEffect(() => {
+    if (!signedIn || !isPiEnvironment()) return;
+    let cancelled = false;
+    apiFetch('/api/payments/handoff')
+      .then(async (res) => {
+        const json = (await res.json()) as { ok: boolean; data?: { token: string } | null };
+        if (!cancelled && res.ok && json.ok) setPendingPayToken(json.data?.token ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn]);
+  const showPendingPayment = !!pendingPayToken && !!entitlement?.requiresPayment && !entitlement.unusedPaymentId;
+
   return (
     <div className="flex min-h-[100dvh] flex-col">
       <AppHeader />
@@ -31,7 +52,7 @@ export default function HomePage() {
           </div>
         </div>
         <p className="mt-4 text-[15px] leading-relaxed text-ink/65">
-          Fill in and sign any document right inside the Pi Browser — no printing, no scanning.
+          Fill in and sign any document with your Pi account — no printing, no scanning.
         </p>
 
         {signedIn && (
@@ -46,6 +67,13 @@ export default function HomePage() {
               </span>
             )}
           </section>
+        )}
+
+        {showPendingPayment && (
+          <Link href={`/pay/${encodeURIComponent(pendingPayToken)}`} className="card mt-4 block border-brand/40 px-4 py-3.5">
+            <p className="text-[15px] font-semibold">A document is waiting for payment</p>
+            <p className="text-[13px] text-ink/60">You prepared it in your browser. Tap to pay here, then go back to download it.</p>
+          </Link>
         )}
 
         <ol className="mt-6 space-y-3">

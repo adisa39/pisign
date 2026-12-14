@@ -41,6 +41,20 @@ const envSchema = z.object({
   // Domain-verification key from the Pi Developer Portal, served at
   // /validation-key.txt. Differs per app (Testnet vs Mainnet), hence env.
   PI_VALIDATION_KEY: z.string().min(1).optional(),
+
+  // ── Regular (non-Pi) browsers ──────────────────────────────────────
+  // Pi Sign-in's public OAuth client id (Developer Portal → Pi Sign-in).
+  // Not a secret. Without it, regular browsers get the "open in Pi
+  // Browser" screen instead of signing in.
+  PI_SIGNIN_CLIENT_ID: z.string().min(1).optional(),
+  // This app's PiNet address, e.g. https://inkwell7860.pinet.com. Links
+  // to it open the app in the Pi Browser from any other browser.
+  PINET_APP_URL: z.string().url().optional(),
+  // What regular browsers get: 'signin' = Pi Sign-in there, pay in the
+  // Pi Browser, come back to download; 'open-in-pi' = a screen sending
+  // them to the Pi Browser. Unset: 'signin' when PI_SIGNIN_CLIENT_ID is
+  // set, else 'open-in-pi'. The Pi Browser itself is never affected.
+  REGULAR_BROWSER_MODE: z.enum(['signin', 'open-in-pi']).optional(),
 })
   .superRefine((v, ctx) => {
     if (!v.PI_NETWORK_API_KEY && !v.PI_SERVER_API_KEY) {

@@ -19,7 +19,10 @@ export const AuthService = {
    * The client's `user` object from `Pi.authenticate()` is never
    * trusted directly — see Pi docs "Backend verification".
    */
-  async authenticateWithPi(accessToken: string): Promise<AuthenticateResult> {
+  async authenticateWithPi(
+    accessToken: string,
+    via: 'pi-browser' | 'pi-signin' = 'pi-browser',
+  ): Promise<AuthenticateResult> {
     if (!accessToken || typeof accessToken !== 'string') {
       throw new ValidationError('accessToken is required');
     }
@@ -52,7 +55,7 @@ export const AuthService = {
     await AuditService.record({
       userId: String(user._id),
       event: 'user.authenticated',
-      metadata: { piUid: user.piUid },
+      metadata: { piUid: user.piUid, via },
     });
 
     logger.info({ userId: String(user._id) }, 'auth.success');

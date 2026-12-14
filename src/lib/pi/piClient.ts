@@ -2,6 +2,7 @@
 
 import type { PiAuthResult, PiPayment, PiPaymentCallbacks, PiPaymentData } from '@/types/pi-sdk';
 import { apiFetch } from '@/lib/api/apiFetch';
+import { isPiEnvironment } from './environment';
 
 const SCOPES = ['username', 'payments'];
 
@@ -71,9 +72,18 @@ export const piClient = {
     }
   },
 
-  /** True inside a Pi Browser that can hand links to the phone's own browser. */
+  /**
+   * True inside a Pi Browser that can hand links to the phone's own browser.
+   * The SDK script defines openUrlInSystemBrowser in EVERY browser, so the
+   * function existing isn't enough: in Chrome/Safari it does nothing, and
+   * those browsers must download the file themselves.
+   */
   canOpenInSystemBrowser(): boolean {
-    return typeof window !== 'undefined' && typeof window.Pi?.openUrlInSystemBrowser === 'function';
+    return (
+      typeof window !== 'undefined' &&
+      isPiEnvironment() &&
+      typeof window.Pi?.openUrlInSystemBrowser === 'function'
+    );
   },
 
   /** Opens an https URL in the phone's system browser (downloads work there). */

@@ -3,6 +3,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { piClient } from './piClient';
 import { apiFetch, hasSessionToken, setSessionToken } from '@/lib/api/apiFetch';
+import { isPiEnvironment } from './environment';
+import { startPiSignIn } from './piSignIn';
+import { getAppConfig } from '@/lib/clientConfig';
+import { clearAllDrafts } from '@/lib/editor/draftStore';
 
 export interface PiAuthUser {
   id: string;
@@ -83,6 +87,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async () => {
     setStatus('authenticating');
     setError(null);
+
+    // Outside the Pi Browser, Pi.authenticate can't work: use Pi Sign-in
+    // (leaves this page and comes back via /signin/callback), or — in
+    // fallback mode — BrowserGate is already sending people to the Pi Browser.
+    if (!isPiEnvironment()) {
+      try {
+        const config = await getAppConfig();
+        if (config.regularBrowserMode === 'signin' && config.piSignIn) {
+          startPiSignIn(config.piSignIn, `${window.location.pathname}${window.location.search}`);
+          return null; // stays 'authenticating' while the page navigates away
+        }
+        throw new Error('Open Inkwell in the Pi Browser to sign in.');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Sign-in failed. Please try again.');
+        setStatus('signed_out');
+        return null;
+      }
+    }
+
     try {
       // piClient queues any payment reported by onIncompletePaymentFound;
       // it's resolved server-side below, once we have our session token.
@@ -127,6 +150,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(() => {
     setSessionToken(null);
+    // On a shared computer, leave nothing of this person's documents behind.
+    void clearAllDrafts();
     setUser(null);
     setError(null);
     setStatus('signed_out');

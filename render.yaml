@@ -50,3 +50,14 @@ services:
         value: "5"
       - key: LOG_LEVEL
         value: info
+      # Regular (non-Pi) browsers: Pi Sign-in there, pay in the Pi Browser.
+      # Client ID from Developer Portal → Pi Sign-in (public, not a secret);
+      # register https://<this site>/signin/callback as a redirect URI.
+      - key: PI_SIGNIN_CLIENT_ID
+        sync: false
+      - key: PINET_APP_URL
+        value: https://inkwell4588.pinet.com
+      # signin | open-in-pi. Set to open-in-pi to send regular-browser
+      # visitors to the Pi Browser instead (no rebuild needed: restart).
+      - key: REGULAR_BROWSER_MODE
+        value: signin
