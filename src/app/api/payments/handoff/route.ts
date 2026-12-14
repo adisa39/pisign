@@ -6,6 +6,7 @@ import { UnauthorizedError } from '@/lib/errors/AppError';
 import { getPendingHandoff, issueHandoffToken, rememberPendingHandoff } from '@/lib/payHandoff';
 import { piBrowserUrl } from '@/lib/appConfig';
 import { AuditService } from '@/lib/services/AuditService';
+import { rateLimit } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,11 +17,12 @@ export const dynamic = 'force-dynamic';
 export async function POST() {
   try {
     const session = await requireSession();
+    rateLimit(`handoff:${session.userId}`, 15, 10 * 60_000);
     await connectToDatabase();
     const user = await User.findById(session.userId).lean();
     if (!user) throw new UnauthorizedError('Session is invalid or has expired');
 
-    const { token, expiresAt } = await issueHandoffToken(session.userId, user.username);
+    const { token, expiresAt } = await issueHandoffToken(session.userId);
     rememberPendingHandoff(session.userId, token, expiresAt);
     await AuditService.record({ userId: session.userId, event: 'payment.handoff_created', metadata: {} });
 

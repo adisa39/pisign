@@ -6,6 +6,7 @@ import { apiFetch, hasSessionToken, setSessionToken } from '@/lib/api/apiFetch';
 import { isPiEnvironment } from './environment';
 import { startPiSignIn } from './piSignIn';
 import { getAppConfig } from '@/lib/clientConfig';
+import { clearAllDrafts } from '@/lib/editor/draftStore';
 
 export interface PiAuthUser {
   id: string;
@@ -149,6 +150,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(() => {
     setSessionToken(null);
+    // On a shared computer, leave nothing of this person's documents behind.
+    void clearAllDrafts();
     setUser(null);
     setError(null);
     setStatus('signed_out');

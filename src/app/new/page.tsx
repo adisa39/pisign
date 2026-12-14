@@ -12,7 +12,7 @@ import type { FieldType } from '@/types/enums';
 import { runPiPayment } from '@/lib/pi/runPiPayment';
 import { piClient } from '@/lib/pi/piClient';
 import { isMobileDevice, isPiEnvironment } from '@/lib/pi/environment';
-import { claimDraft, clearDraft, peekDraft, saveDraft } from '@/lib/editor/draftStore';
+import { claimDraft, clearDraft, latestDraftFor, markFinished, saveDraft } from '@/lib/editor/draftStore';
 import { QrCode } from '@/components/QrCode';
 import { apiFetch } from '@/lib/api/apiFetch';
 import { useAuth } from '@/lib/pi/AuthProvider';
@@ -51,7 +51,7 @@ const TOOLS: { type: FieldType; label: string; icon: (p: { className?: string })
 ];
 
 export default function NewDocumentPage() {
-  const { status: authStatus, login, error: authError } = useAuth();
+  const { status: authStatus, login, error: authError, user } = useAuth();
   const router = useRouter();
 
   const [step, setStep] = useState<Step>('upload');
@@ -93,6 +93,7 @@ export default function NewDocumentPage() {
   useEffect(() => setRegularBrowser(!isPiEnvironment()), []);
   const [handoff, setHandoff] = useState<{ payUrl: string; expiresAt: number } | null>(null);
   const [awaitingPayment, setAwaitingPayment] = useState(false);
+  const [awaitingSince, setAwaitingSince] = useState(0);
   const checkingPaymentRef = useRef(false);
   const restoredDraftRef = useRef(false);
   const [revision, setRevision] = useState<RevisionGrant | null>(null);
@@ -127,7 +128,7 @@ export default function NewDocumentPage() {
         );
       }
       const buf = await res.arrayBuffer();
-      void clearDraft();
+      void clearDraft(completionIdRef.current);
       setFileName(file.name.replace(/\.[^.]+$/, '') || 'document');
       setSourcePdfBytes(buf.slice(0));
       setPdfBytes(buf);
@@ -217,9 +218,15 @@ export default function NewDocumentPage() {
     a.remove();
   }
 
-  /** Returns true once the document was created. */
-  async function handleFinish(paidWith?: string, source: ArrayBuffer | null = sourcePdfBytes): Promise<boolean> {
-    if (!source || missingRequired.length > 0 || finishing) return false;
+  /**
+   * Returns true once the document was created. `doc` is the stored copy
+   * when finishing after a Pi Browser payment — file AND entries together,
+   * so they always belong to the same document.
+   */
+  async function handleFinish(paidWith?: string, doc?: { source: ArrayBuffer; fields: EditorField[] }): Promise<boolean> {
+    const source = doc?.source ?? sourcePdfBytes;
+    const docFields = doc?.fields ?? fields;
+    if (!source || docFields.some((f) => f.required && isEmptyValue(f.value)) || finishing) return false;
     setReviewError(null);
     const useRevision = revisionActive ? revision : null;
 
@@ -248,7 +255,7 @@ export default function NewDocumentPage() {
         'payload',
         JSON.stringify({
           completionId: completionIdRef.current,
-          fields: fields.map(({ id: _id, ...rest }) => ({ ...rest, label: rest.label.trim() || FIELD_TYPE_LABEL[rest.type] })),
+          fields: docFields.map(({ id: _id, ...rest }) => ({ ...rest, label: rest.label.trim() || FIELD_TYPE_LABEL[rest.type] })),
           ...(useRevision ? { revisionToken: useRevision.token } : paymentId ? { paymentId } : {}),
         }),
       );
@@ -315,36 +322,53 @@ export default function NewDocumentPage() {
   }
 
   async function startHandoff() {
-    if (!sourcePdfBytes) return;
+    if (!sourcePdfBytes || !user) return;
     try {
       // Kept on this device so the document survives the trip to the Pi Browser.
-      await saveDraft({ fileName, completionId: completionIdRef.current, sourcePdf: sourcePdfBytes.slice(0), fields });
+      await saveDraft({
+        ownerId: user.id,
+        fileName,
+        completionId: completionIdRef.current,
+        sourcePdf: sourcePdfBytes.slice(0),
+        fields,
+      });
       await createHandoffLink();
       setAwaitingPayment(true);
+      setAwaitingSince(Date.now());
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Couldn’t prepare the payment. Please try again.');
     }
   }
 
   async function checkForPayment() {
-    if (checkingPaymentRef.current) return;
+    if (checkingPaymentRef.current || !user) return;
     checkingPaymentRef.current = true;
     try {
       const e = await refreshEntitlement();
       if (!e || (e.requiresPayment && !e.unusedPaymentId)) return;
-      // Paid. Take the stored document so that, if another tab of this
-      // browser sees the payment too, only one of them finishes it.
-      const draft = await claimDraft();
-      setAwaitingPayment(false);
-      setHandoff(null);
-      if (!draft) {
-        setReviewError('This document was already finished in another Inkwell tab or window.');
+      // Paid (or free again). Take this document's stored copy so that, if
+      // another tab sees the payment too, only one of them finishes it.
+      const claim = await claimDraft(completionIdRef.current, user.id);
+      if (claim.status === 'finished-elsewhere') {
+        setAwaitingPayment(false);
+        setHandoff(null);
+        setReviewError('This document was already finished in another Inkwell tab or window. Look for the download there.');
         return;
       }
-      const ok = await handleFinish(e.unusedPaymentId ?? undefined, draft.sourcePdf);
-      if (!ok) {
+      // 'missing': the stored copy expired or storage failed — this tab still
+      // has the document in memory, and the server refuses to finish the same
+      // document twice, so it's safe to go ahead with it.
+      const doc = claim.status === 'claimed' ? { source: claim.draft.sourcePdf, fields: claim.draft.fields } : undefined;
+      if (!doc && !sourcePdfBytes) return;
+      setAwaitingPayment(false);
+      setHandoff(null);
+      const ok = await handleFinish(e.unusedPaymentId ?? undefined, doc);
+      if (ok) {
+        await markFinished(completionIdRef.current, user.id);
+      } else if (claim.status === 'claimed') {
         // Keep it for another try (the payment stays unused until a document is made).
-        await saveDraft({ fileName: draft.fileName, completionId: draft.completionId, sourcePdf: draft.sourcePdf, fields: draft.fields }).catch(
+        const d = claim.draft;
+        await saveDraft({ ownerId: d.ownerId, completionId: d.completionId, fileName: d.fileName, sourcePdf: d.sourcePdf, fields: d.fields }).catch(
           () => undefined,
         );
       }
@@ -357,13 +381,18 @@ export default function NewDocumentPage() {
   checkForPaymentRef.current = checkForPayment;
 
   // While waiting, check every few seconds — but only while this tab is on
-  // screen, so a background tab doesn't race the one the Pioneer is using.
+  // screen, so a background tab doesn't race the one the Pioneer is using,
+  // and only for the life of a payment link (coming back to the tab, or
+  // "Check now", still checks after that).
   useEffect(() => {
     if (!awaitingPayment || step !== 'review') return;
     const tick = () => {
       if (document.visibilityState === 'visible') void checkForPaymentRef.current();
     };
-    const timer = window.setInterval(tick, 4000);
+    const timer = window.setInterval(() => {
+      if (Date.now() - awaitingSince > POLL_FOR_MS) window.clearInterval(timer);
+      else tick();
+    }, 4000);
     document.addEventListener('visibilitychange', tick);
     window.addEventListener('focus', tick);
     tick();
@@ -372,14 +401,27 @@ export default function NewDocumentPage() {
       document.removeEventListener('visibilitychange', tick);
       window.removeEventListener('focus', tick);
     };
-  }, [awaitingPayment, step]);
+  }, [awaitingPayment, step, awaitingSince]);
+
+  // Payment links last 30 minutes: get a fresh one shortly before it expires,
+  // so the button never sends the Pioneer to a dead link.
+  useEffect(() => {
+    if (!awaitingPayment || !handoff) return;
+    const refreshIn = Math.max(0, handoff.expiresAt * 1000 - Date.now() - 60_000);
+    const timer = window.setTimeout(() => {
+      void createHandoffLink().catch(() => setHandoff(null));
+    }, refreshIn);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingPayment, handoff]);
 
   // Back from the Pi Browser into a fresh tab (or the phone unloaded this
   // one): pick up the document waiting for payment.
   useEffect(() => {
-    if (!regularBrowser || authStatus !== 'authenticated' || step !== 'upload' || restoredDraftRef.current) return;
+    if (!regularBrowser || authStatus !== 'authenticated' || !user || step !== 'upload' || restoredDraftRef.current) return;
     restoredDraftRef.current = true;
-    void peekDraft().then((draft) => {
+    // Only this account's documents; others' are deleted from the device.
+    void latestDraftFor(user.id).then((draft) => {
       if (!draft) return;
       completionIdRef.current = draft.completionId;
       setFileName(draft.fileName);
@@ -389,10 +431,11 @@ export default function NewDocumentPage() {
       setCurrentPage(1);
       setStep('review');
       setAwaitingPayment(true);
+      setAwaitingSince(Date.now());
       void createHandoffLink().catch(() => undefined); // a fresh link, in case they need to pay still
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regularBrowser, authStatus, step]);
+  }, [regularBrowser, authStatus, user, step]);
 
   function backToEditing() {
     // Edits would make the stored copy stale; a payment made meanwhile is
@@ -400,7 +443,7 @@ export default function NewDocumentPage() {
     if (awaitingPayment) {
       setAwaitingPayment(false);
       setHandoff(null);
-      void clearDraft();
+      void clearDraft(completionIdRef.current);
     }
     setStep('editor');
   }
@@ -665,7 +708,7 @@ export default function NewDocumentPage() {
                 </button>
                 <button
                   onClick={() => {
-                    void clearDraft();
+                    void clearDraft(completionIdRef.current);
                     router.push('/');
                   }}
                   className="btn-ghost h-12 w-full text-danger"
@@ -838,6 +881,9 @@ export default function NewDocumentPage() {
     </div>
   );
 }
+
+// How long a waiting tab keeps checking on its own (a payment link's life).
+const POLL_FOR_MS = 30 * 60 * 1000;
 
 function needsPayment(revisionActive: boolean, e: Entitlement | null, paidAlready: boolean): boolean {
   return !revisionActive && !!e?.requiresPayment && !e.unusedPaymentId && !paidAlready;

@@ -26,8 +26,16 @@ interface HandoffCheck {
  * sends the Pioneer back to their regular browser, where the waiting tab
  * finishes the document. See lib/payHandoff.ts.
  */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return '';
+  }
+}
+
 export default function PayInPiBrowserPage({ params }: { params: { token: string } }) {
-  const token = decodeURIComponent(params.token);
+  const token = safeDecode(params.token);
   const { status, user, login, error: authError } = useAuth();
   const signedIn = status === 'authenticated';
   const { entitlement, refresh } = useEntitlement(signedIn);
@@ -46,6 +54,10 @@ export default function PayInPiBrowserPage({ params }: { params: { token: string
 
   useEffect(() => {
     if (!signedIn) return;
+    if (!token) {
+      setCheck({ valid: false, matchesSignedInUser: false, expectedUsername: null, returnUrl: '' });
+      return;
+    }
     let cancelled = false;
     apiFetch('/api/payments/handoff/verify', {
       method: 'POST',
@@ -130,7 +142,7 @@ export default function PayInPiBrowserPage({ params }: { params: { token: string
     ) : (
       <Spinner className="h-7 w-7 text-brand" />
     );
-  } else if (!check.valid) {
+  } else if (!token || !check.valid) {
     body = (
       <>
         <h1 className="text-xl font-semibold">This payment link has expired</h1>
@@ -155,9 +167,13 @@ export default function PayInPiBrowserPage({ params }: { params: { token: string
         <span className="flex h-16 w-16 items-center justify-center rounded-full bg-brand text-white shadow-card">
           <IconCheck className="h-8 w-8" />
         </span>
-        <h1 className="mt-4 text-2xl font-bold tracking-tight">{stage === 'paid' ? 'Payment received' : 'Already paid'}</h1>
+        <h1 className="mt-4 text-2xl font-bold tracking-tight">
+          {stage === 'paid' ? 'Payment received' : entitlement.unusedPaymentId ? 'Already paid' : 'Nothing to pay'}
+        </h1>
         <p className="mt-2 text-[15px] text-ink/60">
-          Go back to your browser to finish and download your document. It continues on its own.
+          {stage === 'paid' || entitlement.unusedPaymentId
+            ? 'Go back to your browser to finish and download your document. It continues on its own.'
+            : 'You have a free document available, so there’s nothing to pay. Go back to your browser to finish.'}
         </p>
         {piClient.canOpenInSystemBrowser() && (
           <button onClick={() => void returnToBrowser()} className="btn-primary mt-6 h-14 w-full text-base">

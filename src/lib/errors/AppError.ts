@@ -59,6 +59,12 @@ export class UpstreamServiceError extends AppError {
   }
 }
 
+export class TooManyRequestsError extends AppError {
+  constructor(message = 'Too many requests. Please wait a moment and try again.') {
+    super(message, 429, 'RATE_LIMITED');
+  }
+}
+
 export function isAppError(err: unknown): err is AppError {
   return err instanceof AppError;
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AppHeader } from '@/components/ui/Shell';
 import { IconCheck } from '@/components/ui/Icons';
-import { peekDraft } from '@/lib/editor/draftStore';
+import { hasAnyDraft } from '@/lib/editor/draftStore';
 
 /**
  * Where the Pi Browser sends a Pioneer back to (in their regular browser)
@@ -15,7 +15,7 @@ import { peekDraft } from '@/lib/editor/draftStore';
 export default function PaidPage() {
   const [hasDraft, setHasDraft] = useState<boolean | null>(null);
   useEffect(() => {
-    void peekDraft().then((d) => setHasDraft(d !== null));
+    void hasAnyDraft().then(setHasDraft);
   }, []);
 
   return (
