@@ -7,9 +7,9 @@ export const metadata: Metadata = { title: 'Privacy Policy — Inkwell' };
 // src/models/* and docs/architecture-decisions.md.
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 13, 2026">
+    <LegalPage title="Privacy Policy" updated="December 14, 2026">
       <p>
-        Inkwell lets you fill in and sign documents inside the Pi Browser. It is built so that your documents are
+        Inkwell lets you fill in and sign documents with your Pi account, in the Pi Browser or another browser. It is built so that your documents are
         never stored by us. This page explains exactly what is and isn’t kept.
       </p>
 
@@ -27,6 +27,12 @@ export default function PrivacyPage() {
         <li>
           Word (.docx) files are converted to PDF with LibreOffice, which needs the file written to a temporary folder
           on our server for a few seconds. That folder is deleted as soon as the conversion finishes.
+        </li>
+        <li>
+          If you use another browser and pay in the Pi Browser, the document you prepared (the file, your entries and
+          signature) is kept <em>on your own device</em> while you pay, so it is still there when you come back. It is
+          deleted from your device as soon as the document is finished, when you leave it, or after 2 hours, and is
+          never sent to us for storage.
         </li>
         <li>
           Because nothing is kept, we cannot send your document again later. Save your download somewhere safe.
@@ -52,14 +58,17 @@ export default function PrivacyPage() {
           from it.
         </li>
         <li>
-          <strong>Sign-in session:</strong> a signed session token kept in your browser tab (not a cookie) that keeps
-          you signed in for up to 24 hours or until you close the tab. We don’t use advertising or tracking cookies.
+          <strong>Sign-in session:</strong> a signed session token kept in your browser (not a cookie) that keeps you
+          signed in for up to 24 hours. In the Pi Browser it lasts until you close the tab; in other browsers it is
+          shared by Inkwell’s tabs until it expires or you sign out. We don’t use advertising or tracking cookies.
         </li>
       </ul>
 
       <h2 className="pt-4 text-lg font-semibold text-ink">Pi Network</h2>
       <p>
-        Sign-in and payments go through Pi Network. We never see your wallet passphrase. Pi Network’s own privacy
+        Sign-in and payments go through Pi Network. In browsers other than the Pi Browser you sign in with Pi
+        Sign-in, which confirms your Pi username to us; payments are always made in the Pi Browser. We never see your
+        wallet passphrase. Pi Network’s own privacy
         policy covers the data it handles.
       </p>
 

@@ -12,7 +12,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check:db": "node scripts/check-db.mjs",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "listing-shots": "node scripts/listing-shots.mjs"
   },
   "dependencies": {
     "jose": "5.9.3",
@@ -22,6 +23,7 @@
     "pdfjs-dist": "4.10.38",
     "pino": "9.4.0",
     "pino-pretty": "11.2.2",
+    "qrcode": "1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "zod": "3.23.8"
@@ -29,6 +31,7 @@
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
     "@types/node": "20.14.15",
+    "@types/qrcode": "1.5.5",
     "@types/react": "18.3.5",
     "@types/react-dom": "18.3.0",
     "@typescript-eslint/eslint-plugin": "7.18.0",
@@ -36,6 +39,7 @@
     "autoprefixer": "10.4.20",
     "eslint": "8.57.0",
     "eslint-config-next": "14.2.35",
+    "playwright-core": "^1.49.1",
     "postcss": "8.4.41",
     "tailwindcss": "3.4.10",
     "typescript": "5.5.4",

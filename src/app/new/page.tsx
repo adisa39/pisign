@@ -11,6 +11,9 @@ import { DEFAULT_FIELD_SIZE, FIELD_TYPE_LABEL, isEmptyValue, type EditorField } 
 import type { FieldType } from '@/types/enums';
 import { runPiPayment } from '@/lib/pi/runPiPayment';
 import { piClient } from '@/lib/pi/piClient';
+import { isMobileDevice, isPiEnvironment } from '@/lib/pi/environment';
+import { claimDraft, clearDraft, peekDraft, saveDraft } from '@/lib/editor/draftStore';
+import { QrCode } from '@/components/QrCode';
 import { apiFetch } from '@/lib/api/apiFetch';
 import { useAuth } from '@/lib/pi/AuthProvider';
 import { formatCurrency, useEntitlement, type Entitlement } from '@/lib/useEntitlement';
@@ -82,6 +85,16 @@ export default function NewDocumentPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [inPiBrowser, setInPiBrowser] = useState(false);
   useEffect(() => setInPiBrowser(piClient.canOpenInSystemBrowser()), []);
+  // Outside the Pi Browser, Pi payments can't run here: the Pioneer pays in
+  // the Pi Browser (via a PiNet link) and this tab finishes the document
+  // once the server sees the payment. The prepared document is kept on
+  // this device meanwhile (lib/editor/draftStore.ts), never on our servers.
+  const [regularBrowser, setRegularBrowser] = useState(false);
+  useEffect(() => setRegularBrowser(!isPiEnvironment()), []);
+  const [handoff, setHandoff] = useState<{ payUrl: string; expiresAt: number } | null>(null);
+  const [awaitingPayment, setAwaitingPayment] = useState(false);
+  const checkingPaymentRef = useRef(false);
+  const restoredDraftRef = useRef(false);
   const [revision, setRevision] = useState<RevisionGrant | null>(null);
   const [isRevising, setIsRevising] = useState(false);
 
@@ -114,6 +127,7 @@ export default function NewDocumentPage() {
         );
       }
       const buf = await res.arrayBuffer();
+      void clearDraft();
       setFileName(file.name.replace(/\.[^.]+$/, '') || 'document');
       setSourcePdfBytes(buf.slice(0));
       setPdfBytes(buf);
@@ -203,8 +217,9 @@ export default function NewDocumentPage() {
     a.remove();
   }
 
-  async function handleFinish() {
-    if (!sourcePdfBytes || missingRequired.length > 0 || finishing) return;
+  /** Returns true once the document was created. */
+  async function handleFinish(paidWith?: string, source: ArrayBuffer | null = sourcePdfBytes): Promise<boolean> {
+    if (!source || missingRequired.length > 0 || finishing) return false;
     setReviewError(null);
     const useRevision = revisionActive ? revision : null;
 
@@ -213,7 +228,11 @@ export default function NewDocumentPage() {
       if (!useRevision) {
         // Prefer, in order: a payment already made in this session, a
         // paid-but-unused payment the server knows about, then a new one.
-        paymentId = paidPaymentIdRef.current ?? entitlement?.unusedPaymentId ?? undefined;
+        paymentId = paidWith ?? paidPaymentIdRef.current ?? entitlement?.unusedPaymentId ?? undefined;
+        if (!paymentId && entitlement?.requiresPayment && regularBrowser) {
+          await startHandoff();
+          return false;
+        }
         if (!paymentId && entitlement?.requiresPayment) {
           setFinishStage('paying');
           const result = await runPiPayment(completionIdRef.current, entitlement.priceAmount, 'Inkwell — document completion');
@@ -224,7 +243,7 @@ export default function NewDocumentPage() {
 
       setFinishStage('generating');
       const formData = new FormData();
-      formData.append('file', new Blob([sourcePdfBytes], { type: 'application/pdf' }), 'document.pdf');
+      formData.append('file', new Blob([source], { type: 'application/pdf' }), 'document.pdf');
       formData.append(
         'payload',
         JSON.stringify({
@@ -268,11 +287,122 @@ export default function NewDocumentPage() {
       // Done screen's Download button does it.
       if (!piClient.canOpenInSystemBrowser()) triggerDownload(url);
       setStep('done');
+      return true;
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      return false;
     } finally {
       setFinishStage('idle');
     }
+  }
+
+  // ── Paying in the Pi Browser (regular browsers only) ─────────────
+  async function createHandoffLink(): Promise<void> {
+    const res = await apiFetch('/api/payments/handoff', { method: 'POST' });
+    const json = (await res.json().catch(() => null)) as {
+      ok: boolean;
+      data?: { payUrl: string; expiresAt: number };
+      error?: { message: string };
+    } | null;
+    if (!res.ok || !json?.ok || !json.data) {
+      throw new Error(
+        res.status === 401
+          ? 'Your sign-in expired. Sign in with Pi again — your document is kept on this device.'
+          : (json?.error?.message ?? 'Couldn’t prepare the payment link. Please try again.'),
+      );
+    }
+    setHandoff(json.data);
+  }
+
+  async function startHandoff() {
+    if (!sourcePdfBytes) return;
+    try {
+      // Kept on this device so the document survives the trip to the Pi Browser.
+      await saveDraft({ fileName, completionId: completionIdRef.current, sourcePdf: sourcePdfBytes.slice(0), fields });
+      await createHandoffLink();
+      setAwaitingPayment(true);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Couldn’t prepare the payment. Please try again.');
+    }
+  }
+
+  async function checkForPayment() {
+    if (checkingPaymentRef.current) return;
+    checkingPaymentRef.current = true;
+    try {
+      const e = await refreshEntitlement();
+      if (!e || (e.requiresPayment && !e.unusedPaymentId)) return;
+      // Paid. Take the stored document so that, if another tab of this
+      // browser sees the payment too, only one of them finishes it.
+      const draft = await claimDraft();
+      setAwaitingPayment(false);
+      setHandoff(null);
+      if (!draft) {
+        setReviewError('This document was already finished in another Inkwell tab or window.');
+        return;
+      }
+      const ok = await handleFinish(e.unusedPaymentId ?? undefined, draft.sourcePdf);
+      if (!ok) {
+        // Keep it for another try (the payment stays unused until a document is made).
+        await saveDraft({ fileName: draft.fileName, completionId: draft.completionId, sourcePdf: draft.sourcePdf, fields: draft.fields }).catch(
+          () => undefined,
+        );
+      }
+    } finally {
+      checkingPaymentRef.current = false;
+    }
+  }
+  // The timer below always calls the latest version (current state).
+  const checkForPaymentRef = useRef(checkForPayment);
+  checkForPaymentRef.current = checkForPayment;
+
+  // While waiting, check every few seconds — but only while this tab is on
+  // screen, so a background tab doesn't race the one the Pioneer is using.
+  useEffect(() => {
+    if (!awaitingPayment || step !== 'review') return;
+    const tick = () => {
+      if (document.visibilityState === 'visible') void checkForPaymentRef.current();
+    };
+    const timer = window.setInterval(tick, 4000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    tick();
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+    };
+  }, [awaitingPayment, step]);
+
+  // Back from the Pi Browser into a fresh tab (or the phone unloaded this
+  // one): pick up the document waiting for payment.
+  useEffect(() => {
+    if (!regularBrowser || authStatus !== 'authenticated' || step !== 'upload' || restoredDraftRef.current) return;
+    restoredDraftRef.current = true;
+    void peekDraft().then((draft) => {
+      if (!draft) return;
+      completionIdRef.current = draft.completionId;
+      setFileName(draft.fileName);
+      setSourcePdfBytes(draft.sourcePdf.slice(0));
+      setPdfBytes(draft.sourcePdf.slice(0));
+      setFields(draft.fields);
+      setCurrentPage(1);
+      setStep('review');
+      setAwaitingPayment(true);
+      void createHandoffLink().catch(() => undefined); // a fresh link, in case they need to pay still
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regularBrowser, authStatus, step]);
+
+  function backToEditing() {
+    // Edits would make the stored copy stale; a payment made meanwhile is
+    // still found ("Already paid") when they finish again.
+    if (awaitingPayment) {
+      setAwaitingPayment(false);
+      setHandoff(null);
+      void clearDraft();
+    }
+    setStep('editor');
   }
 
   function serverFileUrl(inline: boolean): string | null {
@@ -533,7 +663,13 @@ export default function NewDocumentPage() {
                 <button onClick={() => setConfirmLeave(false)} className="btn-primary h-12 w-full">
                   Keep editing
                 </button>
-                <button onClick={() => router.push('/')} className="btn-ghost h-12 w-full text-danger">
+                <button
+                  onClick={() => {
+                    void clearDraft();
+                    router.push('/');
+                  }}
+                  className="btn-ghost h-12 w-full text-danger"
+                >
                   Leave without finishing
                 </button>
               </div>
@@ -614,7 +750,7 @@ export default function NewDocumentPage() {
     <div className="flex min-h-[100dvh] flex-col">
       <AppHeader />
       <main className="mx-auto w-full max-w-md flex-1 px-5 pb-40 pt-4">
-        <button onClick={() => setStep('editor')} disabled={finishing} className="btn-ghost -ml-3 h-10 px-3 text-[15px]">
+        <button onClick={backToEditing} disabled={finishing} className="btn-ghost -ml-3 h-10 px-3 text-[15px]">
           <IconChevronLeft /> Back to editing
         </button>
         <h1 className="mt-2 text-2xl font-bold tracking-tight">Review & finish</h1>
@@ -643,8 +779,19 @@ export default function NewDocumentPage() {
               ))}
             </ul>
           </section>
+        ) : awaitingPayment ? (
+          <HandoffCard
+            payUrl={handoff?.payUrl ?? null}
+            price={entitlement ? `${entitlement.priceAmount} ${formatCurrency(entitlement.priceCurrency)}` : null}
+            onCheckNow={() => void checkForPayment()}
+          />
         ) : (
-          <PriceCard revision={revisionActive ? revision : null} entitlement={entitlement} paidAlready={!!paidPaymentIdRef.current} />
+          <PriceCard
+            revision={revisionActive ? revision : null}
+            entitlement={entitlement}
+            paidAlready={!!paidPaymentIdRef.current}
+            regularBrowser={regularBrowser}
+          />
         )}
 
         {(reviewError ?? (!revisionActive ? entitlementError : null)) && (
@@ -657,7 +804,7 @@ export default function NewDocumentPage() {
         )}
       </main>
 
-      {missingRequired.length === 0 && (
+      {missingRequired.length === 0 && !awaitingPayment && (
         <div className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-line/70 bg-paper/95 pt-3 backdrop-blur">
           <div className="mx-auto max-w-md px-5">
             <button
@@ -674,7 +821,11 @@ export default function NewDocumentPage() {
                   <Spinner /> Creating your PDF…
                 </>
               ) : needsPayment(revisionActive, entitlement, !!paidPaymentIdRef.current) && entitlement ? (
-                `Pay ${entitlement.priceAmount} ${formatCurrency(entitlement.priceCurrency)} & download`
+                regularBrowser ? (
+                  `Pay ${entitlement.priceAmount} ${formatCurrency(entitlement.priceCurrency)} in the Pi Browser`
+                ) : (
+                  `Pay ${entitlement.priceAmount} ${formatCurrency(entitlement.priceCurrency)} & download`
+                )
               ) : (
                 <>
                   <IconDownload /> Create & download PDF
@@ -696,10 +847,12 @@ function PriceCard({
   revision,
   entitlement,
   paidAlready,
+  regularBrowser,
 }: {
   revision: RevisionGrant | null;
   entitlement: Entitlement | null;
   paidAlready: boolean;
+  regularBrowser: boolean;
 }) {
   let title: string;
   let detail: string;
@@ -721,13 +874,57 @@ function PriceCard({
     detail = `This uses 1 of your free documents (${left} left after this).`;
   } else {
     title = `${entitlement.priceAmount} ${formatCurrency(entitlement.priceCurrency)}`;
-    detail = 'You’ve used your free documents. You’ll approve the payment in Pi, then the PDF downloads.';
+    detail = regularBrowser
+      ? 'You’ve used your free documents. You’ll pay in the Pi Browser, then this page finishes and downloads the PDF.'
+      : 'You’ve used your free documents. You’ll approve the payment in Pi, then the PDF downloads.';
   }
   return (
     <section className="card mt-5 p-4">
       <p className="text-[13px] font-medium uppercase tracking-wide text-ink/45">Cost</p>
       <p className="mt-1 text-2xl font-bold tracking-tight">{title}</p>
       <p className="mt-1 text-[14px] leading-snug text-ink/60">{detail}</p>
+    </section>
+  );
+}
+
+function HandoffCard({ payUrl, price, onCheckNow }: { payUrl: string | null; price: string | null; onCheckNow: () => void }) {
+  const [mobile, setMobile] = useState(true);
+  useEffect(() => setMobile(isMobileDevice()), []);
+  return (
+    <section className="card mt-5 p-4">
+      <p className="text-[13px] font-medium uppercase tracking-wide text-ink/45">Payment</p>
+      <p className="mt-1 text-xl font-bold tracking-tight">Pay{price ? ` ${price}` : ''} in the Pi Browser</p>
+      <p className="mt-1 text-[14px] leading-snug text-ink/60">
+        {mobile
+          ? 'Approve the payment in the Pi Browser, then come back here. Your document finishes and downloads on its own.'
+          : 'Scan this with your phone to pay in the Pi Browser. This page finishes and downloads your document once you’ve paid.'}
+      </p>
+      {payUrl ? (
+        mobile ? (
+          <a href={payUrl} target="_blank" rel="noopener" className="btn-primary mt-4 h-12 w-full text-[15px]">
+            <IconExternal /> Open the Pi Browser to pay
+          </a>
+        ) : (
+          <div className="mt-4 flex justify-center">
+            <QrCode value={payUrl} label="QR code that opens the payment in the Pi Browser" />
+          </div>
+        )
+      ) : (
+        <div className="mt-4 flex justify-center">
+          <Spinner className="h-5 w-5 text-brand" />
+        </div>
+      )}
+      <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3 text-[13px] text-ink/60">
+        <span className="flex items-center gap-2">
+          <Spinner className="h-4 w-4" /> Waiting for your payment…
+        </span>
+        <button onClick={onCheckNow} className="font-semibold text-brand">
+          Check now
+        </button>
+      </div>
+      <p className="mt-2 text-[12px] leading-relaxed text-ink/50">
+        Your document is kept on this device while you pay, never on our servers.
+      </p>
     </section>
   );
 }
