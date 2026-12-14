@@ -5,6 +5,7 @@ import { completionRequestSchema } from '@/types/fields';
 import { CompletionService } from '@/lib/services/CompletionService';
 import { ValidationError } from '@/lib/errors/AppError';
 import { parseJsonField } from '@/lib/api/readJson';
+import { putDownload } from '@/lib/downloadStore';
 
 export async function POST(req: Request) {
   try {
@@ -46,6 +47,11 @@ export async function POST(req: Request) {
       'Content-Disposition': 'attachment; filename="signed-document.pdf"',
       'Cache-Control': 'no-store',
     };
+    // A short-lived https link to the same PDF, for browsers that can't
+    // save a blob: URL (the Pi Browser). See lib/downloadStore.ts.
+    const download = putDownload(finalBytes);
+    headers['X-Download-Token'] = download.token;
+    headers['X-Download-Expires'] = String(Math.floor(download.expiresAt / 1000));
     if (revision) {
       headers['X-Revision-Token'] = revision.token;
       headers['X-Revision-Remaining'] = String(revision.remaining);

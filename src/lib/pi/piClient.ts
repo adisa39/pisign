@@ -71,6 +71,17 @@ export const piClient = {
     }
   },
 
+  /** True inside a Pi Browser that can hand links to the phone's own browser. */
+  canOpenInSystemBrowser(): boolean {
+    return typeof window !== 'undefined' && typeof window.Pi?.openUrlInSystemBrowser === 'function';
+  },
+
+  /** Opens an https URL in the phone's system browser (downloads work there). */
+  async openInSystemBrowser(url: string): Promise<void> {
+    this.init();
+    await window.Pi!.openUrlInSystemBrowser!(url);
+  },
+
   createPayment(data: PiPaymentData, callbacks: PiPaymentCallbacks): void {
     if (!window.Pi) throw new Error('Pi SDK not available');
     window.Pi.createPayment(data, callbacks);

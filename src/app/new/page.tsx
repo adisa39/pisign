@@ -10,6 +10,7 @@ import { FieldPropertiesPanel } from '@/components/editor/FieldPropertiesPanel';
 import { DEFAULT_FIELD_SIZE, FIELD_TYPE_LABEL, isEmptyValue, type EditorField } from '@/lib/editor/types';
 import type { FieldType } from '@/types/enums';
 import { runPiPayment } from '@/lib/pi/runPiPayment';
+import { piClient } from '@/lib/pi/piClient';
 import { apiFetch } from '@/lib/api/apiFetch';
 import { useAuth } from '@/lib/pi/AuthProvider';
 import { formatCurrency, useEntitlement, type Entitlement } from '@/lib/useEntitlement';
@@ -72,9 +73,15 @@ export default function NewDocumentPage() {
   // generation failed on a field the Pioneer then fixed). Reused on the
   // next attempt so they are never charged twice for one document.
   const paidPaymentIdRef = useRef<string | null>(null);
-  // The finished PDF stays in this tab's memory (never on our server),
-  // so "Download again" works without regenerating or paying again.
+  // The finished PDF stays in this tab's memory, so "Download again" works
+  // without regenerating or paying again. The Pi Browser can't save a blob:
+  // URL, so the server also holds it in memory for 10 minutes behind a
+  // private link we hand to the phone's own browser (lib/downloadStore.ts).
   const [resultUrl, setResultUrl] = useState<string | null>(null);
+  const [download, setDownload] = useState<{ token: string; expiresAt: number } | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [inPiBrowser, setInPiBrowser] = useState(false);
+  useEffect(() => setInPiBrowser(piClient.canOpenInSystemBrowser()), []);
   const [revision, setRevision] = useState<RevisionGrant | null>(null);
   const [isRevising, setIsRevising] = useState(false);
 
@@ -249,14 +256,52 @@ export default function NewDocumentPage() {
       const expiresAt = Number(res.headers.get('X-Revision-Expires'));
       setRevision(token && remaining > 0 && expiresAt ? { token, remaining, expiresAt } : null);
 
+      const downloadToken = res.headers.get('X-Download-Token');
+      const downloadExpires = Number(res.headers.get('X-Download-Expires'));
+      setDownload(downloadToken && downloadExpires ? { token: downloadToken, expiresAt: downloadExpires } : null);
+      setSaveError(null);
+
       const url = URL.createObjectURL(blob);
       setResultUrl(url);
-      triggerDownload(url);
+      // Starts the download in ordinary browsers. The Pi Browser can't save
+      // blob: URLs, and opening the system browser needs a tap, so there the
+      // Done screen's Download button does it.
+      if (!piClient.canOpenInSystemBrowser()) triggerDownload(url);
       setStep('done');
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setFinishStage('idle');
+    }
+  }
+
+  function serverFileUrl(inline: boolean): string | null {
+    if (!download || download.expiresAt * 1000 <= Date.now()) return null;
+    const name = encodeURIComponent(`${fileName}-signed`);
+    return `${window.location.origin}/api/downloads/${download.token}?name=${name}${inline ? '&inline=1' : ''}`;
+  }
+
+  async function saveResult(inline: boolean) {
+    setSaveError(null);
+    const serverUrl = serverFileUrl(inline);
+    if (piClient.canOpenInSystemBrowser()) {
+      if (!serverUrl) {
+        setSaveError('The download link has expired (links last 10 minutes). Tap “Revise this document” and finish again to get a new one.');
+        return;
+      }
+      try {
+        await piClient.openInSystemBrowser(serverUrl);
+      } catch {
+        setSaveError('Couldn’t open your phone’s browser. Update the Pi Browser and try again.');
+      }
+      return;
+    }
+    // Ordinary browsers: a real https link behaves best on phones; the
+    // in-tab copy works even after the server link has expired.
+    if (inline) {
+      window.open(serverUrl ?? resultUrl ?? '', '_blank', 'noopener');
+    } else {
+      triggerDownload(serverUrl ?? resultUrl ?? '');
     }
   }
 
@@ -514,23 +559,34 @@ export default function NewDocumentPage() {
               <IconCheck className="h-8 w-8" />
             </span>
             <h1 className="mt-4 text-2xl font-bold tracking-tight">Your document is ready</h1>
-            <p className="mt-1.5 text-[15px] text-ink/60">The signed PDF is downloading to your device.</p>
+            <p className="mt-1.5 text-[15px] text-ink/60">
+              {inPiBrowser
+                ? 'Tap Download to save the signed PDF with your phone’s browser.'
+                : 'The signed PDF is downloading to your device.'}
+            </p>
           </div>
 
           {resultUrl && (
             <div className="card mt-6 p-4">
               <p className="truncate text-[15px] font-semibold">{fileName}-signed.pdf</p>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <button onClick={() => triggerDownload(resultUrl)} className="btn-secondary h-11 text-[14px]">
+                <button onClick={() => saveResult(false)} className="btn-secondary h-11 text-[14px]">
                   <IconDownload /> Download
                 </button>
-                <a href={resultUrl} target="_blank" rel="noopener" className="btn-secondary h-11 text-[14px]">
+                <button onClick={() => saveResult(true)} className="btn-secondary h-11 text-[14px]">
                   <IconExternal /> Open
-                </a>
+                </button>
               </div>
+              {saveError && (
+                <div className="mt-3">
+                  <ErrorNote>{saveError}</ErrorNote>
+                </div>
+              )}
               <p className="mt-3 flex items-start gap-2 text-[12px] leading-relaxed text-ink/55">
                 <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                We don’t keep a copy. Save the file before you leave this screen.
+                {download
+                  ? `We don’t keep a copy: the download link stops working at ${formatTime(download.expiresAt)}. Save the file before then.`
+                  : 'We don’t keep a copy. Save the file before you leave this screen.'}
               </p>
             </div>
           )}
