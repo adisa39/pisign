@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: 'Privacy Policy — Inkwell' };
 // src/models/* and docs/architecture-decisions.md.
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 4, 2026">
+    <LegalPage title="Privacy Policy" updated="December 13, 2026">
       <p>
         Inkwell lets you fill in and sign documents inside the Pi Browser. It is built so that your documents are
         never stored by us. This page explains exactly what is and isn’t kept.
@@ -18,6 +18,11 @@ export default function PrivacyPage() {
         <li>
           Files you upload, the fields you fill in, your drawn signature, and the finished PDF are processed in memory
           to produce your download and are not saved to our database or file storage.
+        </li>
+        <li>
+          So you can save it from your phone’s own browser, the finished PDF is held in our server’s memory for up to
+          10 minutes behind a private, randomly generated link that only you receive. After that, or if the server
+          restarts, it is erased. It is never written to our database or disk.
         </li>
         <li>
           Word (.docx) files are converted to PDF with LibreOffice, which needs the file written to a temporary folder
